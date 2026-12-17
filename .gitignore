@@ -1,0 +1,9 @@
+# 빌드 결과 (build.bat이 만든다)
+dist/
+*.exe
+*.pdb
+
+# 실행하면 생기는 개인 데이터: 설정, 네트워크 로그(공유기·통신사 IP, MAC 주소 포함), 게임 모드 되돌리기 기록
+PingWatch.ini
+PingWatch.gamemode
+logs/
