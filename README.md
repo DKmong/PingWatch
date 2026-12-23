@@ -294,7 +294,7 @@ dist\PingWatch.exe
 
 ## 업데이트
 
-- 릴리스는 이 저장소의 [Releases](https://github.com/DKmong/PingWatch/releases)에 게시한다. 저장소가 공개이므로 별도 설정 없이 조회된다.
+- 릴리스는 이 저장소의 [Releases](https://github.com/DKmong/PingWatch/releases)에 게시한다. 저장소가 공개이므로 별도 설정 없이 조회된다. 버전별 변경 사항은 [CHANGELOG.md](CHANGELOG.md)에 기록한다.
 - 실행 1분 후와 이후 24시간마다 릴리스를 조회한다. 초안을 제외한 릴리스 중 버전이 가장 높은 것이 대상이며 사전 릴리스도 포함한다.
 - 새 버전이 있으면 트레이 알림으로 표시한다. 설치는 트레이 메뉴 또는 설정 화면의 단추를 누를 때만 수행한다.
 - 설치 시 실행 파일을 다운로드하여 크기, SHA-256, 버전을 확인한 뒤 교체하고 앱을 다시 시작한다. 이전 실행 파일은 `PingWatch.exe.old`로 보존되며 다음 실행에서 삭제된다.
@@ -303,7 +303,7 @@ dist\PingWatch.exe
 
 ### 릴리스 절차
 
-1. `src/AppVersion.cs`의 `Text`를 새 버전으로 변경하고 커밋한다.
+1. `src/AppVersion.cs`의 `Text`를 새 버전으로 변경하고 `CHANGELOG.md`에 변경 사항을 기록한 뒤 커밋한다.
 2. `test.bat`으로 판정 시험을 통과하는지 확인하고 `build.bat`으로 빌드한다.
 3. 태그 `v<버전>`으로 릴리스를 생성하고 `dist\PingWatch.exe`를 첨부한다.
 
