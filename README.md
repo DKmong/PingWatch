@@ -1,16 +1,98 @@
-# PingWatch
+<p align="center">
+  <img src="docs/images/hero.svg" width="100%" alt="PingWatch: 핑이 튄 순간, 어디서 왜 느려졌는지 남긴다. When your ping spikes, see where it started and why.">
+</p>
 
-PingWatch는 게임 중 발생하는 핑 지연과 PC 버벅임의 구간과 원인을 기록하고, PC에서 조정할 수 있는 설정을 게임 모드를 켠 동안에만 적용하는 Windows 트레이 프로그램이다.
+<p align="center">
+  <a href="https://github.com/DKmong/PingWatch/releases"><img src="https://img.shields.io/github/v/release/DKmong/PingWatch?include_prereleases&style=for-the-badge&label=release&labelColor=191D25&color=7C8CFF" alt="최신 릴리스"></a>
+  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-38BDF8?style=for-the-badge&labelColor=191D25" alt="Windows 10, 11">
+  <img src="https://img.shields.io/badge/.NET%20Framework-4.x-A78BFA?style=for-the-badge&labelColor=191D25" alt=".NET Framework 4.x">
+  <img src="https://img.shields.io/badge/installer-none-34D399?style=for-the-badge&labelColor=191D25" alt="설치 과정 없음">
+</p>
 
-- 지연이 PC와 공유기 사이, 집 회선, 통신사 너머 중 어느 구간에서 발생하였는지 판정하고, 지연 시점의 경로를 측정하여 몇 번째 장비부터 느려졌는지 기록한다.
-- 지연 시점의 원인 후보(프로그램별 인터넷 사용량, CPU 과부하, 윈도우 업데이트 다운로드 등)를 함께 기록한다.
-- 시간대별 기록을 누적하고, 통신사 AS 요청에 첨부할 수 있는 보고서를 생성한다.
-- 회선에 부하를 준 상태의 핑을 측정하여 공유기 QoS가 필요한지 판단하고 설정값을 계산한다.
-- 게임 모드를 켠 동안 업로드 제한, 윈도우 업데이트 다운로드 제한, 전원 계획 전환을 적용하고 끄면 복원한다.
+<p align="center">
+  <a href="https://github.com/DKmong/PingWatch/releases"><b>다운로드</b></a>&ensp;|&ensp;<a href="#빠른-시작">빠른 시작</a>&ensp;|&ensp;<a href="#english"><b>English</b></a>&ensp;|&ensp;<a href="#상세-설명">상세 설명</a>&ensp;|&ensp;<a href="CHANGELOG.md">변경 이력</a>
+</p>
 
-앱 화면에서는 외부 서버 응답 시간이 평소보다 기준값 이상 증가한 구간을 「튐」, CPU·메모리·디스크가 한계에 도달한 구간을 「버벅임」으로 표기한다.
+PingWatch는 게임 중 발생하는 핑 지연과 PC 버벅임의 구간과 원인을 기록하고, PC에서 조정할 수 있는 설정을 게임 모드를 켠 동안에만 적용하는 Windows 트레이 프로그램이다. 앱 화면에서는 외부 서버 응답 시간이 평소보다 기준값 이상 증가한 구간을 「튐」, CPU·메모리·디스크가 한계에 도달한 구간을 「버벅임」으로 표기한다.
 
-## 실행 환경
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/dashboard-still.webp">
+    <img src="docs/images/dashboard.webp" width="100%" alt="핑이 안정적이다가 튀고, 이 PC 업로드가 유력 원인으로 정리되는 대시보드">
+  </picture>
+  <br>
+  <sub>핑이 튀는 순간부터 원인이 정리될 때까지의 대시보드이다. 이 문서의 화면은 모두 예시 데이터로 만들었다.<br>The dashboard from the moment a spike starts until its cause is written down. All screens here show sample data.</sub>
+</p>
+
+## 지연 구간 판정
+
+공유기, 통신사, 외부 서버에 동시에 핑을 전송한다. 앞 구간에서 발생한 지연은 뒤 구간의 응답 시간에 그대로 더해지므로, 처음으로 증가한 구간이 지연이 시작된 구간이다.
+
+<p align="center">
+  <img src="docs/images/segments-ko.svg" width="100%" alt="PC~공유기: 공유기 핑부터 증가. 집 회선: 공유기는 정상이고 통신사부터 증가. 통신사 너머: 통신사까지 정상이고 외부만 증가.">
+</p>
+
+- **지연 시작 지점**: 튄 순간 경로의 모든 장비를 동시에 측정하여 몇 번째 장비부터 느려졌는지 기록한다.
+- **원인 후보**: 같은 시각의 업로드·다운로드, CPU 과부하, 윈도우 업데이트, 랜카드 오류를 확인한다. 관리자 권한에서는 인터넷을 사용한 프로그램을 함께 표시한다.
+- **간헐적 손실**: 핑 수치가 정상이어도 발생하는 패킷 손실을 별도로 기록한다.
+
+## 주요 화면
+
+<table>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/images/spikes.webp" width="100%" alt="튐 기록 화면"><br>
+<b>튐 기록</b><br>
+튐마다 시작 구간, 원인, 판단 근거, 조치를 기록한다.<br>
+<sub><b>Spike log.</b> Where each spike started, what was going on, and what to do about it.</sub>
+</td>
+<td width="50%" valign="top">
+<img src="docs/images/history.webp" width="100%" alt="지난 기록 화면"><br>
+<b>지난 기록</b><br>
+최근 14일의 튐을 날짜와 시간대로 표시하여 자주 튀는 시간대를 확인한다.<br>
+<sub><b>History.</b> Two weeks of spikes by day and hour.</sub>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/images/guide.webp" width="100%" alt="튐 해결 가이드 화면"><br>
+<b>튐 해결 가이드</b><br>
+자주 나온 원인부터 조치 순서를 표시하고, 집에서 고칠 수 있는 원인인지 구분한다.<br>
+<sub><b>Fix guide.</b> Steps for your most frequent causes, and whether you can fix them at home.</sub>
+</td>
+<td width="50%" valign="top">
+<img src="docs/images/report.webp" width="100%" alt="통신사 제출용 보고서"><br>
+<b>통신사 제출용 보고서</b><br>
+지연 구간, 시간대, 경로를 HTML 파일 하나로 정리한다. 통신사 장비의 IP 주소는 포함하며, PC 이름, 사설 IP, MAC 주소는 포함하지 않는다.<br>
+<sub><b>Report for your ISP.</b> One HTML file, in Korean, with segments, hours and the route. It contains your ISP's device addresses, but not your PC name, private IP or MAC address.</sub>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/images/line-test.webp" width="100%" alt="회선 검사 화면"><br>
+<b>회선 검사</b><br>
+회선을 약 20초 동안 채워 핑의 증가 폭을 측정하고 공유기 QoS 설정값을 계산한다. 방향마다 최대 500MB를 전송하므로 데이터 요금제를 사용하는 연결에서는 사용하지 않는다.<br>
+<sub><b>Line test.</b> Fills your line for about 20 seconds, shows how much the ping rises, and gives the numbers for your router's QoS. It moves up to 500 MB each way, so do not run it on a metered connection.</sub>
+</td>
+<td width="50%" valign="top">
+<img src="docs/images/game-mode.webp" width="100%" alt="최적화 화면의 게임 모드"><br>
+<b>게임 모드</b><br>
+켠 동안 업로드와 윈도우 업데이트 다운로드를 제한하고 전원 계획을 전환하며, 끄면 복원한다. 관리자 권한이 필요하다.<br>
+<sub><b>Game mode.</b> Limits uploads and Windows Update downloads and switches the power plan while it is on, then puts everything back. Needs administrator rights.</sub>
+</td>
+</tr>
+</table>
+
+## 빠른 시작
+
+1. [Releases](https://github.com/DKmong/PingWatch/releases)에서 `PingWatch.exe`를 다운로드하여 실행한다. 설치 과정은 없다.
+2. 게임하는 동안 켜 둔다. 창을 닫아도 트레이에서 감시가 계속되며, 튐이 발생하여도 알림 없이 기록한다.
+3. 「튐 기록」에서 구간과 원인을 확인하고 「튐 해결 가이드」의 순서대로 조치한다.
+
+> [!NOTE]
+> 서명되지 않은 실행 파일이므로 처음 실행할 때 Windows SmartScreen 경고가 표시될 수 있다.
+
+### 실행 환경
 
 | 항목 | 조건 |
 |---|---|
@@ -25,7 +107,86 @@ PingWatch는 게임 중 발생하는 핑 지연과 PC 버벅임의 구간과 원
 - 랜카드 절전 해제와 전송 최적화 설정 변경
 - 자동 설정과 게임 자동 등록
 
-## 설치와 실행
+> [!IMPORTANT]
+> 관리자 권한으로 실행하면 자동 설정이 마우스 가속, 랜카드 절전 등의 점검 항목을 자동으로 수정한다. 랜카드 절전을 해제할 때 인터넷이 수 초 동안 중단된다. 자동 설정을 사용하지 않으려면 실행하기 전에 실행 파일 옆의 `PingWatch.ini`에 `AutoSetup=0`을 기록한다.
+
+## English
+
+**PingWatch is a Windows tray app that shows where and why your game ping spikes.** It pings your router, your ISP and outside servers every second. When the ping jumps, it writes down the segment where the delay started, the device on the route that slowed down first, and what your PC was doing at that moment. Spikes are recorded silently, without notifications.
+
+<p align="center">
+  <img src="docs/images/segments-en.svg" width="100%" alt="PC to router: the router is already slow. Home line: router fine, slow from the ISP on. Beyond the ISP: fine up to the ISP, slow after it.">
+</p>
+
+A delay picked up early on the path is carried along to everything behind it, so the first segment whose ping rises is where it began.
+
+| Feature | What it does |
+|---|---|
+| **Cause of each spike** | Checks uploads, downloads, CPU load, Windows Update, network card errors and dropped links at the moment of the spike. With administrator rights it also names the program that was using the network. |
+| **Route at that moment** | Probes every hop at once and compares it with the usual route, for example "slow from hop 3, 4 ms to 137 ms". IPv4 only. |
+| **Quiet packet loss** | Records loss that never shows up as a spike. Needs at least two outside servers. |
+| **History and ISP report** | Keeps 10-minute summaries for 180 days, maps the last 14 days by hour, and writes a report you can send to your ISP. |
+| **Line test** | Measures how much your ping rises when the line is full and calculates the bandwidth to enter in your router's QoS. |
+| **Game mode** | Limits uploads and Windows Update downloads and switches to the high performance power plan until you turn it off. |
+| **Stutter log** | While a registered game is running, records which programs were busy when CPU, memory or disk hit its limit. |
+
+### Quick start
+
+1. Download `PingWatch.exe` from [Releases](https://github.com/DKmong/PingWatch/releases) and run it on Windows 10 or 11. There is no installer.
+2. Leave it running while you play. Closing the window keeps it in the tray. To quit, choose 종료 (Exit) in the tray menu.
+3. Open 튐 기록 (Spike log) to see where and why, then follow 튐 해결 가이드 (Fix guide).
+
+> [!NOTE]
+> The interface is in Korean. The file is not code-signed, so Windows SmartScreen may warn you the first time.
+
+> [!IMPORTANT]
+> Most features work without administrator rights. You need them for game mode, for seeing which program used the network, and for the network card and Delivery Optimization settings. When started as administrator, PingWatch also fixes the settings it checks, such as mouse acceleration and network card power saving, and your connection drops for a few seconds while the card restarts. To prevent this, put `AutoSetup=0` in `PingWatch.ini` next to the exe before you start it.
+
+### Words you will see on screen
+
+| Korean | English | Korean | English |
+|---|---|---|---|
+| 튐 | ping spike | 유력 원인 | most likely cause |
+| 버벅임 | PC stutter | 판단 | why this segment was chosen |
+| PC~공유기 | PC to router | 조치 | what to do |
+| 집 회선 | home line | 평소 | usual ping |
+| 통신사 너머 | beyond the ISP | 흔들림 | jitter |
+| 외부 기준 서버 | outside servers | 손실 | packet loss |
+
+### Network use and logs
+
+- **Pings** go to your router, your ISP's device and the outside servers (`8.8.8.8` and `1.1.1.1` by default), and to every hop in between when the route is measured.
+- **GitHub** is asked for a new release one minute after start and every 24 hours. `UpdateCheck=0` turns this off.
+- **`speed.cloudflare.com`** is contacted only when you press the line test button.
+- PingWatch sends no usage data. Logs stay on your PC. They contain router and ISP addresses and MAC addresses, so check them before sharing.
+
+### Build and test
+
+`build.bat` compiles the app with the C# compiler that ships with Windows, so there is nothing to install. `test.bat` runs the tests.
+
+### Limits
+
+- These are implemented but have not been verified in real use: Wi-Fi, PCs connected without a router, IPv6-only networks, a cable pulled out while monitoring, automatic start with administrator rights, elevation with a different administrator account, and priority marking for game traffic.
+- Measurements use ICMP. Where your ISP treats ICMP and game traffic differently, the real delay in the game can differ.
+- Automatic game registration can miss games that use little graphics power, block access through anti-cheat, or run in a shared launcher such as `javaw`. Add those by hand in 최적화 (Optimize).
+- The router QoS instructions are written for ipTIME routers.
+- On 32-bit Windows, network usage per program is not available.
+
+## 제한 사항
+
+- 자동 등록은 게임 폴더와 화면 출력 근거가 모두 확인된 프로그램만 대상으로 한다. 그래픽카드 사용률이 낮은 게임, 안티치트가 프로세스 접근을 차단하는 게임, `javaw` 등 공용 실행기로 실행되는 게임은 직접 등록한다.
+- 기본 게이트웨이가 없는 연결, IPv6 전용 망, 다른 관리자 계정으로 권한을 상승한 실행, 통신 우선 표시는 구현되어 있으나 실행 검증을 수행하지 않았다.
+- 무선 연결에서의 판정, 랜선이 빠진 순간의 기록, 관리자 권한 자동 시작의 실제 로그온은 구현되어 있으나 실행 검증을 수행하지 않았다.
+- 측정에는 ICMP를 사용한다. 통신사가 ICMP와 게임 트래픽을 다르게 처리하는 구간에서는 실제 게임의 지연과 차이가 날 수 있다.
+- 공유기 QoS 설정 안내는 ipTIME 기준이다.
+- 32비트 Windows에서는 프로그램별 인터넷 사용량 측정이 동작하지 않는다.
+
+## 상세 설명
+
+항목을 누르면 내용이 펼쳐진다.
+
+<details>
+<summary><b>설치와 실행</b>: 빌드, 실행 인자, 자동 시작</summary>
 
 설치 과정은 없다. [Releases](https://github.com/DKmong/PingWatch/releases)에서 `PingWatch.exe`를 다운로드하여 실행한다. 서명되지 않은 실행 파일이므로 처음 실행할 때 Windows SmartScreen 경고가 표시될 수 있다.
 
@@ -57,7 +218,10 @@ dist\PingWatch.exe
 - 관리자 권한 자동 시작은 실행 파일을 Program Files에 두고 사용한다. 다른 프로그램이 수정할 수 있는 폴더에 두면, 교체된 실행 파일이 다음 로그온에서 관리자 권한으로 실행될 수 있다.
 - 실행 파일을 옮긴 경우 자동 시작을 다시 등록한다.
 
-## 화면 구성
+</details>
+
+<details>
+<summary><b>화면 구성</b>: 화면별 역할과 키보드 조작</summary>
 
 | 화면 | 역할 |
 |---|---|
@@ -78,7 +242,10 @@ dist\PingWatch.exe
 | Space, Enter | 단추 실행, 선택한 기록 펼치기 |
 | Ctrl+C, 기록에서 마우스 오른쪽 단추 | 해당 기록의 내용 복사 |
 
-## 핑 감시
+</details>
+
+<details>
+<summary><b>핑 감시</b>: 튐 판정, 원인 판정, 패킷 손실, 특수한 연결</summary>
 
 측정 간격(기본 1초)마다 다음 대상에 동시에 핑을 전송한다.
 
@@ -140,7 +307,10 @@ dist\PingWatch.exe
 
 기본 게이트웨이가 없는 연결(PC에서 직접 연결한 PPPoE, LTE 모뎀)에서는 통신사의 첫 응답 장비를 공유기 위치에 배치한다. IPv6 게이트웨이만 있는 망에서는 외부 기준 서버를 IPv6 주소로 측정한다.
 
-## 버벅임 감시
+</details>
+
+<details>
+<summary><b>버벅임 감시</b>: CPU, 메모리, 디스크 기준과 게임 종료 후 정리</summary>
 
 등록한 게임이 실행 중이거나 게임 모드가 켜져 있는 동안 1초 간격으로 다음 기준을 확인하고, 2회 연속 초과하면 당시 자원을 사용한 프로그램과 함께 기록한다.
 
@@ -152,7 +322,10 @@ dist\PingWatch.exe
 
 등록한 게임을 3분 이상 실행하고 종료하면 그동안의 튐과 버벅임을 트레이 알림으로 한 번 정리한다. 종료 직전의 튐이 이어지고 있으면 최대 2분까지 기다린다. 게임 중에는 알리지 않으며, 기록된 문제가 없으면 종료 후에도 알리지 않는다.
 
-## 지난 기록과 보고서
+</details>
+
+<details>
+<summary><b>지난 기록과 보고서</b>: 보관 기간, 보고서의 구성과 제외 항목</summary>
 
 감시 결과는 10분 단위로 요약하여 `history.csv`에 180일 동안 보관한다. 파일이 없는 첫 실행에서는 `logs` 폴더에 남아 있는 기록을 현재 판정 기준으로 다시 계산하여 채운다.
 
@@ -165,7 +338,10 @@ dist\PingWatch.exe
 
 현재 연결된 네트워크의 기록만 포함하며, 보존 기간이 지나 `logs`의 기록이 삭제된 날짜는 제외한다. PC와 공유기 사이에서 시작된 지연과 이 PC의 사용량, 랜카드·케이블로 설명되는 지연은 횟수만 표시하고 통신사 구간의 집계에서 제외한다. 간헐적 손실 구간의 길이는 지연 시간에 합산하지 않는다. PC 이름, 이용자 장비의 사설 IP, MAC 주소, 프로그램 이름은 포함하지 않으며 통신사 장비의 IP 주소는 포함한다.
 
-## 회선 검사
+</details>
+
+<details>
+<summary><b>회선 검사</b>: 측정 방법과 QoS 설정값을 표시하는 조건</summary>
 
 최적화 화면의 「회선 검사」는 다운로드와 업로드로 회선을 각각 채우고 그동안의 핑을 측정한다. 부하 중에 핑이 30ms 이상 증가하면 공유기 QoS를 권장하고, 측정 속도의 90%를 「전체 대역폭」 설정값으로 표시한다.
 
@@ -177,7 +353,10 @@ dist\PingWatch.exe
 - 와이파이로 측정하였거나 측정 속도가 랜카드 링크 속도의 80% 이상이면 회선이 아닌 PC의 연결이 한계일 수 있으므로 설정값을 표시하지 않는다.
 - 결과는 측정한 네트워크에 연결되어 있는 동안에만 최적화 화면과 보고서에 사용한다.
 
-## 게임 모드
+</details>
+
+<details>
+<summary><b>게임 모드</b>: 적용 항목, 복원, 통신 우선 표시</summary>
 
 사용자가 켠 동안 적용하고 끄면 복원한다. 게임 실행 여부에 따라 켜지거나 꺼지지 않는다. 최적화 화면의 「지금 켜기」 또는 트레이 메뉴의 「게임 모드 켜기」로 켜고 같은 위치에서 끈다. 관리자 권한이 필요하다.
 
@@ -206,7 +385,10 @@ dist\PingWatch.exe
 - 통신사 구간에서는 표시가 무시되거나 제거된다.
 - 무선 랜카드 드라이버에 따라 표시가 적용되지 않을 수 있다.
 
-## 게임 등록
+</details>
+
+<details>
+<summary><b>게임 등록</b>: 등록 방법과 자동 등록 조건</summary>
 
 | 방법 | 내용 |
 |---|---|
@@ -222,7 +404,10 @@ dist\PingWatch.exe
 - 게임으로 확인된 설치 폴더(Steam, Epic Games, 알려진 게임 목록 등)의 실행 파일
 - 화면 출력 근거(Direct3D 전체 화면, 또는 그래픽카드 3D 사용률 3% 이상)와 CPU 사용
 
-## 게임 전 점검과 자동 설정
+</details>
+
+<details>
+<summary><b>게임 전 점검과 자동 설정</b>: 점검 항목과 랜카드 재시작 조건</summary>
 
 시작 시 무선 연결 여부, 유선 링크 속도, USB 랜 어댑터 사용 여부와 함께 다음 항목을 점검한다.
 
@@ -244,7 +429,10 @@ dist\PingWatch.exe
 - 전체 화면 프로그램이 없음
 - 전면 프로그램이 게임 폴더의 프로그램이 아님
 
-## 설정 파일
+</details>
+
+<details>
+<summary><b>설정 파일</b>: 저장 위치와 설정 키</summary>
 
 설정은 `PingWatch.ini`에 저장하며, 저장 위치는 다음 순서로 결정한다.
 
@@ -275,7 +463,10 @@ dist\PingWatch.exe
 
 이전 버전의 `CompetitiveGames`는 읽을 때 `Games`에 합치고 저장할 때 `Games`만 기록한다. `GameModeAuto`는 사용하지 않는다.
 
-## 기록 파일
+</details>
+
+<details>
+<summary><b>기록 파일</b>: 파일의 내용, 보존 기간, 공유 시 유의 사항</summary>
 
 감시를 시작할 때마다 설정 파일과 같은 위치의 `logs\<시작 시각>\` 폴더에 다음 파일을 생성한다.
 
@@ -292,7 +483,10 @@ dist\PingWatch.exe
 - `logs`의 기록에는 공유기·통신사 IP 주소와 MAC 주소가, `history.csv`에는 공유기·통신사 IP 주소가 포함되므로 외부에 공유하기 전에 확인한다. 통신사에는 보고서를 제출한다.
 - 화면 처리 중 발생한 예외는 같은 위치의 `crash.log`에 1MB까지 기록한다.
 
-## 업데이트
+</details>
+
+<details>
+<summary><b>업데이트</b>: 새 버전 확인과 설치, 릴리스 절차</summary>
 
 - 릴리스는 이 저장소의 [Releases](https://github.com/DKmong/PingWatch/releases)에 게시한다. 저장소가 공개이므로 별도 설정 없이 조회된다. 버전별 변경 사항은 [CHANGELOG.md](CHANGELOG.md)에 기록한다.
 - 실행 1분 후와 이후 24시간마다 릴리스를 조회한다. 초안을 제외한 릴리스 중 버전이 가장 높은 것이 대상이며 사전 릴리스도 포함한다.
@@ -313,20 +507,17 @@ gh release create v1.0.0 dist\PingWatch.exe --repo DKmong/PingWatch --title "Pin
 
 버전을 변경하지 않은 실행 파일은 업데이트 과정에서 거부된다.
 
-## 시험
+</details>
+
+<details>
+<summary><b>시험</b>: 판정 기준과 기록 형식의 시험</summary>
 
 `test.bat`은 `src`와 `tests`를 함께 빌드하여 판정 기준과 기록 형식을 시험한다. 네트워크와 현재 시각을 사용하지 않으므로 결과가 항상 같다. 실패하면 0이 아닌 종료 코드를 반환한다.
 
-## 제한 사항
+</details>
 
-- 자동 등록은 게임 폴더와 화면 출력 근거가 모두 확인된 프로그램만 대상으로 한다. 그래픽카드 사용률이 낮은 게임, 안티치트가 프로세스 접근을 차단하는 게임, `javaw` 등 공용 실행기로 실행되는 게임은 직접 등록한다.
-- 기본 게이트웨이가 없는 연결, IPv6 전용 망, 다른 관리자 계정으로 권한을 상승한 실행, 통신 우선 표시는 구현되어 있으나 실행 검증을 수행하지 않았다.
-- 무선 연결에서의 판정, 랜선이 빠진 순간의 기록, 관리자 권한 자동 시작의 실제 로그온은 구현되어 있으나 실행 검증을 수행하지 않았다.
-- 측정에는 ICMP를 사용한다. 통신사가 ICMP와 게임 트래픽을 다르게 처리하는 구간에서는 실제 게임의 지연과 차이가 날 수 있다.
-- 공유기 QoS 설정 안내는 ipTIME 기준이다.
-- 32비트 Windows에서는 프로그램별 인터넷 사용량 측정이 동작하지 않는다.
-
-## 소스 구성
+<details>
+<summary><b>소스 구성</b>: 파일별 역할</summary>
 
 | 경로 | 역할 |
 |---|---|
@@ -352,3 +543,5 @@ gh release create v1.0.0 dist\PingWatch.exe --repo DKmong/PingWatch --title "Pin
 | `src/Native.cs` | Windows API 호출 |
 | `src/UI/` | 화면 |
 | `tests/` | 판정과 기록 형식의 시험 |
+
+</details>
