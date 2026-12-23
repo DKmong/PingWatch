@@ -74,6 +74,11 @@ namespace PingWatch
             Relayout();
         }
 
+        protected override string CopyText(StutterEvent e)
+        {
+            return StutterWatch.Text(e);
+        }
+
         public static Color ColorOf(string kind)
         {
             return kind == "메모리" ? Theme.Bad : kind == "CPU" ? Theme.Warn : Theme.Info;
@@ -103,10 +108,10 @@ namespace PingWatch
             Theme.Box(g, new Rectangle(r.X + S(10), r.Y + S(14), S(4), rowH - S(28)), c, Color.Transparent, S(2));
 
             int x = r.X + S(26);
-            Theme.Draw(g, e.Start.ToString("HH:mm:ss"), Theme.Num(11f), Theme.Text, new Rectangle(x, r.Y, S(78), rowH), Theme.L);
-            x += S(80);
-            Theme.Draw(g, e.Seconds + "초", Theme.Ui(9f), Theme.Sub, new Rectangle(x, r.Y, S(38), rowH), Theme.L);
-            x += S(40);
+            Theme.Draw(g, Fmt.When(e.Start), Theme.Num(10.5f), Theme.Text, new Rectangle(x, r.Y, S(82), rowH), Theme.L);
+            x += S(84);
+            Theme.Draw(g, Fmt.Span(e.Seconds), Theme.Ui(9f), Theme.Sub, new Rectangle(x, r.Y, S(70), rowH), Theme.L);
+            x += S(70);
             int chipW = S(70), chipH = S(24);
             var chip = new Rectangle(x, r.Y + (rowH - chipH) / 2, chipW, chipH);
             Theme.Box(g, chip, Theme.Fade(c, 42), Color.Transparent, chipH / 2);
@@ -114,10 +119,10 @@ namespace PingWatch
             x += chipW + S(14);
 
             Theme.Draw(g, isOpen ? "\uE70E" : "\uE70D", Theme.Glyph(9f), Theme.Sub, new Rectangle(r.Right - S(38), r.Y, S(24), rowH), Theme.C);
-            int gameW = S(150);
-            string game = e.Game != null ? Path.GetFileNameWithoutExtension(e.Game) : "게임 모드";
+            string game = e.Game != null ? GameScan.Title(e.Game) : "게임 모드";
+            int gameW = Math.Min(S(150), Theme.Measure(game, Theme.Ui(8.5f)).Width + S(2));   // 남는 폭은 이유가 쓴다
             Theme.Draw(g, game, Theme.Ui(8.5f), Theme.Sub, new Rectangle(r.Right - S(44) - gameW, r.Y, gameW, rowH), Theme.R);
-            Theme.Draw(g, e.Headline, Theme.Ui(9.5f), Theme.Text, new Rectangle(x, r.Y, Math.Max(0, r.Right - S(56) - gameW - x), rowH), Theme.L);
+            Theme.DrawRow(g, e.Headline, Theme.Ui(9.5f), Theme.Text, new Rectangle(x, r.Y, Math.Max(0, r.Right - S(58) - gameW - x), rowH));
             if (!isOpen) return;
 
             int y = r.Y + rowH;
@@ -172,7 +177,7 @@ namespace PingWatch
             {
                 card.StateColor = Theme.Ok;
                 bool modeOnly = n.Game == "수동";
-                string game = modeOnly ? "게임 모드를 켠 동안" : Path.GetFileNameWithoutExtension(n.Game);
+                string game = modeOnly ? "게임 모드를 켠 동안" : GameScan.Title(n.Game);
                 card.State = "기록 중 · " + game + (!modeOnly && app.Game.Manual ? " (게임 모드 켜 둠)" : "");
             }
             else if (app.Cfg.Games.Length == 0)

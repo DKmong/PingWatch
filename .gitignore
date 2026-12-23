@@ -7,3 +7,6 @@ dist/
 PingWatch.ini
 PingWatch.gamemode
 logs/
+history.csv
+reports/
+crash.log

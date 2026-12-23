@@ -78,6 +78,7 @@ namespace PingWatch
 
             Application.ThreadException += (s, e) => LogCrash(e.Exception);
             AppDomain.CurrentDomain.UnhandledException += (s, e) => LogCrash(e.ExceptionObject as Exception);
+            Native.AllowTaskbarCreated();
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Application.Run(new TrayApp(hidden, show));

@@ -14,8 +14,32 @@ namespace PingWatch
         {
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
                      ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+            // 대부분은 보기만 하는 그림이라 Tab으로 거치지 않는다. 누를 수 있는 것만 AllowFocus를 부른다.
+            SetStyle(ControlStyles.Selectable, false);
+            TabStop = false;
             BackColor = Theme.Bg;
             ForeColor = Theme.Text;
+        }
+
+        protected void AllowFocus()
+        {
+            SetStyle(ControlStyles.Selectable, true);
+            TabStop = true;
+        }
+
+        // 키보드로 옮겨 온 초점에만 테두리를 그린다 (마우스로 누른 것까지 그리면 어수선하다).
+        protected bool ShowRing { get { return Focused && ShowFocusCues; } }
+
+        protected override void OnGotFocus(EventArgs e)
+        {
+            base.OnGotFocus(e);
+            Invalidate();
+        }
+
+        protected override void OnLostFocus(EventArgs e)
+        {
+            base.OnLostFocus(e);
+            Invalidate();
         }
 
         protected static int S(float v)
@@ -46,12 +70,13 @@ namespace PingWatch
 
     sealed class Sidebar : Canvas
     {
-        static readonly string[] Titles = { "대시보드", "튐 기록", "튐 해결 가이드", "버벅임 기록", "점검 결과", "최적화", "설정" };
-        static readonly string[] Glyphs = { "\uE9D2", "\uE81C", "\uE90F", "\uE7FC", "\uE9D5", "\uE945", "\uE713" };
+        // 순서는 MainForm의 화면 번호와 같다.
+        static readonly string[] Titles = { "대시보드", "튐 기록", "지난 기록", "튐 해결 가이드", "버벅임 기록", "점검 결과", "최적화", "설정" };
+        static readonly string[] Glyphs = { "\uE9D2", "\uE81C", "\uE787", "\uE90F", "\uE7FC", "\uE9D5", "\uE945", "\uE713" };
         int selected;
         int hover = -1;
-        readonly int[] Badges = new int[7];
-        public readonly Color[] BadgeColors = { Theme.Accent, Theme.Bad, Theme.Accent, Theme.Warn, Theme.Warn, Theme.Warn, Theme.Accent };
+        readonly int[] Badges = new int[8];
+        public readonly Color[] BadgeColors = { Theme.Accent, Theme.Bad, Theme.Accent, Theme.Accent, Theme.Warn, Theme.Warn, Theme.Warn, Theme.Accent };
         string StatusTitle = "준비 중";
         string StatusSub = "";
         public string Footer = "";
@@ -61,6 +86,22 @@ namespace PingWatch
         public Sidebar()
         {
             BackColor = Theme.Sidebar;
+            AccessibleName = "화면 목록";
+            AllowFocus();
+        }
+
+        protected override bool IsInputKey(Keys k)
+        {
+            return k == Keys.Up || k == Keys.Down || base.IsInputKey(k);
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            int to = e.KeyCode == Keys.Up ? selected - 1 : e.KeyCode == Keys.Down ? selected + 1 : -1;
+            if (to < 0 || to >= Titles.Length) return;
+            e.Handled = true;
+            if (PageSelected != null) PageSelected(to);
         }
 
         public int SelectedIndex
@@ -131,6 +172,7 @@ namespace PingWatch
                 bool sel = i == selected;
                 if (sel || i == hover) Theme.Box(g, r, sel ? Theme.CardHi : Theme.Card, Color.Transparent, S(10));
                 if (sel) Theme.Box(g, new Rectangle(r.X, r.Y + S(10), S(3), r.Height - S(20)), Theme.Accent, Color.Transparent, S(2));
+                if (sel && ShowRing) Theme.Box(g, r, Color.Transparent, Theme.Accent, S(10));
                 Theme.Draw(g, Glyphs[i], Theme.Glyph(11f), sel ? Theme.Accent : Theme.Sub, new Rectangle(r.X + S(12), r.Y, S(24), r.Height), Theme.C);
                 Theme.Draw(g, Titles[i], sel ? Theme.Bold(10f) : Theme.Ui(10f), sel ? Theme.Text : Theme.Sub,
                     new Rectangle(r.X + S(46), r.Y, r.Width - S(46), r.Height), Theme.L);
@@ -209,8 +251,7 @@ namespace PingWatch
             int rightW = S(170);
             int textW = r.Width - x - rightW - S(24);
             Theme.Draw(g, Title, Theme.Bold(13f), Theme.Text, new Rectangle(x, S(16), textW, S(28)), Theme.L);
-            Theme.Draw(g, Detail, Theme.Ui(9.5f), Theme.Sub, new Rectangle(x, S(48), textW, r.Height - S(56)),
-                Theme.Wrap | TextFormatFlags.EndEllipsis);
+            Theme.Draw(g, Detail, Theme.Ui(9.5f), Theme.Sub, new Rectangle(x, S(48), textW, r.Height - S(56)), Theme.Fold);
 
             var rr = new Rectangle(r.Width - rightW - S(22), S(16), rightW, S(34));
             Theme.Draw(g, Stat, Theme.Num(18f), Theme.Text, rr, Theme.R);
@@ -220,7 +261,7 @@ namespace PingWatch
 
     sealed class TileData
     {
-        public string Label = "", Address = "", Value = "", Unit = "", Sub = "", Badge = "";
+        public string Label = "", Address = "", Value = "", Unit = "", Side = "", Sub = "", Badge = "";
         public Color Dot = Theme.Accent;
         public Color ValueColor = Theme.Text;
         public bool Alert;
@@ -265,28 +306,103 @@ namespace PingWatch
                 Theme.Draw(g, t.Value, vf, t.ValueColor, new Rectangle(r.X + S(18), vy, vs.Width + S(2), S(38)), Theme.L);
                 if (t.Unit.Length > 0)
                     Theme.Draw(g, t.Unit, Theme.Ui(9f), Theme.Sub, new Rectangle(r.X + S(22) + vs.Width, vy + S(8), S(40), S(30)), Theme.L);
-                Theme.Draw(g, t.Sub, Theme.Ui(8.5f), Theme.Sub, new Rectangle(r.X + S(18), r.Bottom - S(32), r.Width - S(30), S(20)), Theme.L);
+                int sx = r.X + S(48) + vs.Width;
+                Theme.Draw(g, t.Side, Theme.Ui(8.5f), Theme.Muted, new Rectangle(sx, vy + S(9), Math.Max(0, r.Right - S(16) - sx), S(30)), Theme.R);
+                Theme.Draw(g, t.Sub, Theme.Ui(8.5f), Theme.Sub, new Rectangle(r.X + S(18), r.Bottom - S(32), r.Width - S(24), S(20)), Theme.L);
             }
         }
     }
 
-    // 최근 10분 지연 그래프. 빨간 띠 = 튄 구간.
+    // 최근 지연 그래프. 빨간 띠 = 튄 구간. 마우스를 올리면 그 순간의 값을 보여 준다.
     sealed class LatencyChart : Canvas
     {
+        static readonly int[] Ranges = { 600, 3600 };
+        static readonly string[] RangeNames = { "10분", "1시간" };
+
         public HistoryPoint[] Points = new HistoryPoint[0];
         public string[] Labels = new string[0];
         public Color[] Colors = new Color[0];
         public double WindowSeconds = 600;
         public double IntervalSeconds = 1;
+        public event Action RangeChanged;
         // 선분 좌표 버퍼. 매 그리기마다 새 리스트를 키우지 않으려고 재사용한다(UI 스레드 전용).
         readonly List<PointF> seg = new List<PointF>();
+        int mouseX = -1;   // 그래프 위의 마우스 위치. 밖이면 -1
+
+        public LatencyChart()
+        {
+            AllowFocus();
+            AccessibleName = "지연 그래프";
+        }
+
+        void SetRange(int seconds)
+        {
+            if (WindowSeconds == seconds) return;
+            WindowSeconds = seconds;
+            if (RangeChanged != null) RangeChanged();
+        }
+
+        protected override bool IsInputKey(Keys k)
+        {
+            return k == Keys.Left || k == Keys.Right || base.IsInputKey(k);
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (e.KeyCode != Keys.Left && e.KeyCode != Keys.Right) return;
+            e.Handled = true;
+            SetRange(Ranges[e.KeyCode == Keys.Left ? 0 : Ranges.Length - 1]);
+        }
+
+        Rectangle Plot { get { return new Rectangle(S(56), S(64), Width - S(56) - S(22), Height - S(64) - S(36)); } }
+
+        Rectangle RangeChip(int i)
+        {
+            return new Rectangle(S(66) + i * S(56), S(15), S(52), S(22));
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            bool chip = false;
+            for (int i = 0; i < Ranges.Length; i++) chip |= RangeChip(i).Contains(e.Location);
+            Cursor = chip ? Cursors.Hand : Cursors.Default;
+            int x = Plot.Contains(e.Location) ? e.X : -1;
+            if (x == mouseX) return;
+            mouseX = x;
+            Invalidate();
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            if (mouseX < 0) return;
+            mouseX = -1;
+            Invalidate();
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            for (int i = 0; i < Ranges.Length; i++)
+            {
+                if (e.Button == MouseButtons.Left && RangeChip(i).Contains(e.Location)) SetRange(Ranges[i]);
+            }
+        }
 
         protected override void Render(Graphics g)
         {
             Rectangle card = ClientRectangle;
             Theme.Box(g, card, Theme.Card, Theme.Border, S(16));
-            Theme.Draw(g, "최근 10분 지연", Theme.Bold(10f), Theme.Text, new Rectangle(S(20), S(14), S(200), S(24)), Theme.L);
-            Theme.Draw(g, "ms · 빨간 띠는 튄 구간", Theme.Ui(8.5f), Theme.Muted, new Rectangle(S(20), S(36), S(260), S(18)), Theme.L);
+            Theme.Draw(g, "지연", Theme.Bold(10f), Theme.Text, new Rectangle(S(20), S(14), S(44), S(24)), Theme.L);
+            for (int i = 0; i < Ranges.Length; i++)
+            {
+                bool on = WindowSeconds == Ranges[i];
+                Theme.Box(g, RangeChip(i), on ? Theme.Fade(Theme.Accent, 60) : Theme.CardHi, on && ShowRing ? Theme.Accent : Color.Transparent, S(11));
+                Theme.Draw(g, RangeNames[i], on ? Theme.Bold(8.5f) : Theme.Ui(8.5f), on ? Theme.Text : Theme.Sub, RangeChip(i), Theme.C);
+            }
+            Theme.Draw(g, "ms · 빨간 띠는 튄 구간", Theme.Ui(8.5f), Theme.Muted, new Rectangle(S(20), S(40), S(260), S(18)), Theme.L);
 
             int lx = Width - S(20);
             Font lf = Theme.Ui(8.5f);
@@ -300,7 +416,7 @@ namespace PingWatch
                 lx -= S(12);
             }
 
-            var plot = new Rectangle(S(56), S(64), Width - S(56) - S(22), Height - S(64) - S(36));
+            Rectangle plot = Plot;
             if (plot.Width < 40 || plot.Height < 40) return;
             if (Points.Length < 2)
             {
@@ -339,6 +455,8 @@ namespace PingWatch
             float half = Math.Max(S(2.5f), (float)(IntervalSeconds / WindowSeconds * plot.Width / 2));
             using (var band = new SolidBrush(Theme.Fade(Theme.Bad, 60)))
             {
+                // 이어진 띠는 하나로 합쳐 그린다. 겹쳐 칠하면 색이 진해져서 선이 안 보인다.
+                float from = 0, to = 0;
                 for (int i = first; i < Points.Length; i++)
                 {
                     HistoryPoint p = Points[i];
@@ -347,8 +465,15 @@ namespace PingWatch
                     // 마지막 점보다 새로운 점(시계가 뒤로 조정됨)은 그림 오른쪽 밖이라 뺀다.
                     if (age < 0 || age > WindowSeconds) continue;
                     float x = plot.Right - (float)(age / WindowSeconds * plot.Width);
-                    g.FillRectangle(band, x - half, plot.Top, half * 2, plot.Height);
+                    float x0 = Math.Max(plot.Left, x - half), x1 = Math.Min(plot.Right, x + half);
+                    if (x0 > to || x0 < from)
+                    {
+                        g.FillRectangle(band, from, plot.Top, to - from, plot.Height);
+                        from = x0;
+                    }
+                    to = x1;
                 }
+                g.FillRectangle(band, from, plot.Top, to - from, plot.Height);
             }
 
             // 일시정지 등으로 시간이 비면 선을 끊는다.
@@ -374,8 +499,14 @@ namespace PingWatch
                             Flush(g, pen, seg);
                             if (float.IsNaN(v)) continue;
                         }
-                        seg.Add(new PointF(plot.Right - (float)(age / WindowSeconds * plot.Width),
-                            plot.Bottom - (float)(Math.Min((double)v, yMax) / yMax * plot.Height)));
+                        var at = new PointF(plot.Right - (float)(age / WindowSeconds * plot.Width),
+                            plot.Bottom - (float)(Math.Min((double)v, yMax) / yMax * plot.Height));
+                        // 1시간을 그리면 1픽셀에 점이 여러 개다. 느린 쪽만 남겨 튐이 묻히지 않게 하고 그릴 선도 줄인다.
+                        if (seg.Count > 0 && at.X - seg[seg.Count - 1].X < 1)
+                        {
+                            if (at.Y < seg[seg.Count - 1].Y) seg[seg.Count - 1] = new PointF(seg[seg.Count - 1].X, at.Y);
+                        }
+                        else seg.Add(at);
                     }
                     Flush(g, pen, seg);
                 }
@@ -383,9 +514,47 @@ namespace PingWatch
 
             Font xf = Theme.Ui(8f);
             int ly = plot.Bottom + S(8);
-            Theme.Draw(g, "10분 전", xf, Theme.Muted, new Rectangle(plot.Left, ly, S(80), S(18)), Theme.L);
-            Theme.Draw(g, "5분 전", xf, Theme.Muted, new Rectangle(plot.Left + plot.Width / 2 - S(40), ly, S(80), S(18)), Theme.C);
+            Theme.Draw(g, Fmt.Span(WindowSeconds) + " 전", xf, Theme.Muted, new Rectangle(plot.Left, ly, S(80), S(18)), Theme.L);
+            Theme.Draw(g, Fmt.Span(WindowSeconds / 2) + " 전", xf, Theme.Muted, new Rectangle(plot.Left + plot.Width / 2 - S(40), ly, S(80), S(18)), Theme.C);
             Theme.Draw(g, "지금", xf, Theme.Muted, new Rectangle(plot.Right - S(80), ly, S(80), S(18)), Theme.R);
+            if (mouseX >= 0) RenderHover(g, plot, end, first);
+        }
+
+        // 마우스가 가리키는 순간의 값.
+        void RenderHover(Graphics g, Rectangle plot, DateTime end, int first)
+        {
+            double want = (double)(plot.Right - mouseX) / plot.Width * WindowSeconds;
+            int best = -1;
+            double off = double.PositiveInfinity;
+            for (int i = first; i < Points.Length; i++)
+            {
+                double d = Math.Abs((end - Points[i].Time).TotalSeconds - want);
+                if (d >= off) continue;
+                off = d;
+                best = i;
+            }
+            // 기록이 없는 곳(일시정지 등)에서는 아무 값도 보이지 않는다.
+            if (best < 0 || off > Math.Max(IntervalSeconds * 1.5, WindowSeconds / plot.Width * 3)) return;
+            HistoryPoint p = Points[best];
+            float x = plot.Right - (float)((end - p.Time).TotalSeconds / WindowSeconds * plot.Width);
+            using (var pen = new Pen(Theme.Fade(Theme.Sub, 120))) g.DrawLine(pen, x, plot.Top, x, plot.Bottom);
+
+            Font f = Theme.Ui(8.5f);
+            string head = p.Time.ToString("HH:mm:ss", Fmt.Inv) + (p.Spike ? " · 튐" : "");
+            int w = Theme.Measure(head, Theme.Bold(8.5f)).Width;
+            for (int s = 0; s < Labels.Length; s++) w = Math.Max(w, S(14) + Theme.Measure(Labels[s], f).Width + S(64));
+            var box = new Rectangle((int)x + S(12), plot.Top + S(4), w + S(24), S(30) + Labels.Length * S(18));
+            if (box.Right > plot.Right) box.X = (int)x - S(12) - box.Width;
+            Theme.Box(g, box, Theme.CardHi, Theme.Border, S(8));
+            Theme.Draw(g, head, Theme.Bold(8.5f), p.Spike ? Theme.Bad : Theme.Text, new Rectangle(box.X + S(12), box.Y + S(6), w, S(18)), Theme.L);
+            for (int s = 0; s < Labels.Length; s++)
+            {
+                int y = box.Y + S(26) + s * S(18);
+                float v = s < p.Rtt.Length ? p.Rtt[s] : float.NaN;
+                Theme.Dot(g, box.X + S(16), y + S(9), S(7), Colors[s]);
+                Theme.Draw(g, Labels[s], f, Theme.Sub, new Rectangle(box.X + S(26), y, w, S(18)), Theme.L);
+                Theme.Draw(g, float.IsNaN(v) ? "손실" : Fmt.Ms(v), Theme.Num(9f), float.IsNaN(v) ? Theme.Bad : Theme.Text, new Rectangle(box.X + S(12), y, w, S(18)), Theme.R);
+            }
         }
 
         static void Flush(Graphics g, Pen pen, List<PointF> seg)
@@ -447,7 +616,7 @@ namespace PingWatch
 
             // 1열: 유력 원인 구간과 조치
             var c1 = new Rectangle(pad, pad, w1 - pad - S(10), r.Height - pad * 2);
-            Theme.Draw(g, "유력 원인 구간", Theme.Ui(8.5f), Theme.Sub, new Rectangle(c1.X, c1.Y, c1.Width, S(18)), Theme.L);
+            Theme.Draw(g, Data.Own != null ? "유력 원인" : "유력 원인 구간", Theme.Ui(8.5f), Theme.Sub, new Rectangle(c1.X, c1.Y, c1.Width, S(18)), Theme.L);
             int y = c1.Y + S(22);
             if (Data.EventCount == 0)
             {
@@ -458,15 +627,18 @@ namespace PingWatch
             }
             else
             {
-                string title = string.Join(" / ", Data.Tops.Select(c => Categories.Short(c)));
-                Theme.Draw(g, title, Theme.Bold(13f), Theme.For(Data.Tops[0]), new Rectangle(c1.X, y, c1.Width, S(28)), Theme.L);
+                string title = Data.Own != null ? SpikeKinds.Show(Data.Own.Kind) : string.Join(" / ", Data.Tops.Select(c => Categories.Short(c)));
+                // 횟수가 같은 구간이 여럿이면 이름이 길어진다.
+                Font tf = Theme.Bold(13f);
+                if (Theme.Measure(title, tf).Width > c1.Width) tf = Theme.Bold(10.5f);
+                Theme.Draw(g, title, tf, Theme.For(Data.Tops[0]), new Rectangle(c1.X, y, c1.Width, S(28)), Theme.L);
                 y += S(30);
-                int topN = Data.ByCat[0].Value;
-                string share = "튐 " + Data.EventCount + "회 중 " + (Data.Tops.Count > 1 ? "각 " : "") + topN + "회 · 총 " + Data.EventSeconds + "초";
+                int topN = Data.Own != null ? Data.Own.Count : Data.ByCat[0].Value;
+                string share = "튐 " + Data.EventCount + "회 중 " + (Data.Own == null && Data.Tops.Count > 1 ? "각 " : "") + topN + "회 · 총 " + Data.EventSeconds + "초";
                 Theme.Draw(g, share, Theme.Ui(8.5f), Theme.Muted, new Rectangle(c1.X, y, c1.Width, S(18)), Theme.L);
                 y += S(24);
-                string adv = Categories.Advice(Data.Tops[0], Data.Wireless);
-                Theme.Draw(g, adv, Theme.Ui(9f), Theme.Sub, new Rectangle(c1.X, y, c1.Width, Math.Max(0, c1.Bottom - y)), Theme.Wrap | TextFormatFlags.EndEllipsis);
+                string adv = Data.Own != null ? Data.Own.Advice : Categories.Advice(Data.Tops[0], Data.Wireless);
+                Theme.Draw(g, adv, Theme.Ui(9f), Theme.Sub, new Rectangle(c1.X, y, c1.Width, Math.Max(0, c1.Bottom - y)), Theme.Fold);
             }
 
             // 2열: 자주 나온 이유와 의심 프로그램
@@ -475,12 +647,12 @@ namespace PingWatch
             y = c2.Y + S(26);
             if (Data.Kinds.Count == 0)
             {
-                Theme.Draw(g, "튐이 생기면 이유별로 모아 보여 줘요", Theme.Ui(9f), Theme.Muted, new Rectangle(c2.X, y, c2.Width, S(20)), Theme.L);
+                Theme.Draw(g, "튐이 생기면 여기에 모여요", Theme.Ui(9f), Theme.Muted, new Rectangle(c2.X, y, c2.Width, S(20)), Theme.L);
                 y += S(24);
             }
             foreach (var kv in Data.Kinds.Take(3))
             {
-                Theme.Draw(g, kv.Key, Theme.Ui(9f), Theme.Text, new Rectangle(c2.X, y, c2.Width - S(44), S(20)), Theme.L);
+                Theme.Draw(g, SpikeKinds.Show(kv.Key), Theme.Ui(9f), Theme.Text, new Rectangle(c2.X, y, c2.Width - S(44), S(20)), Theme.L);
                 Theme.Draw(g, kv.Value + "회", Theme.Num(9.5f), Theme.Text, new Rectangle(c2.Right - S(42), y, S(42), S(20)), Theme.R);
                 y += S(24);
             }
@@ -488,17 +660,20 @@ namespace PingWatch
             Theme.Draw(g, "의심 프로그램", Theme.Ui(8.5f), Theme.Sub, new Rectangle(c2.X, y, c2.Width, S(18)), Theme.L);
             y += S(22);
             bool any = Data.Suspects.Count > 0;
-            string sus = any ? string.Join(" · ", Data.Suspects.Take(3).Select(kv => kv.Key + " " + kv.Value + "회"))
-                : NetNote != null ? "알 수 없어요 · " + NetNote
-                : "아직 없어요";
+            string sus = NetNote != null ? "알 수 없어요 · " + NetNote : "아직 없어요";
+            for (int n = Math.Min(3, Data.Suspects.Count); n > 0; n--)
+            {
+                sus = string.Join(" · ", Data.Suspects.Take(n).Select(kv => kv.Key + " " + kv.Value + "회"));
+                if (Theme.WrapHeight(sus, Theme.Ui(9f), c2.Width) <= c2.Bottom - y) break;   // 이름이 길면 많이 나온 것만
+            }
             Theme.Draw(g, sus, Theme.Ui(9f), any ? Theme.Text : NetNote != null ? Theme.Warn : Theme.Muted,
-                new Rectangle(c2.X, y, c2.Width, Math.Max(0, c2.Bottom - y)), Theme.Wrap | TextFormatFlags.EndEllipsis);
+                new Rectangle(c2.X, y, c2.Width, Math.Max(0, c2.Bottom - y)), Theme.Fold);
 
             // 3열: 구간별 통계
             var c3 = new Rectangle(w1 + w2 + S(10), pad, r.Width - w1 - w2 - S(10) - pad, r.Height - pad * 2);
-            Theme.Draw(g, "구간별 통계 · 감시 " + Fmt.Duration(Data.Elapsed), Theme.Ui(8.5f), Theme.Sub, new Rectangle(c3.X, c3.Y, c3.Width, S(18)), Theme.L);
+            Theme.Draw(g, "구간별 통계(ms) · 감시 " + Fmt.Duration(Data.Elapsed), Theme.Ui(8.5f), Theme.Sub, new Rectangle(c3.X, c3.Y, c3.Width, S(18)), Theme.L);
             string[] head = { "구간", "중앙값", "95%", "최대", "손실" };
-            float[] cols = { 0f, 0.36f, 0.52f, 0.68f, 0.84f };
+            float[] cols = { 0f, 0.28f, 0.47f, 0.63f, 0.80f };
             y = c3.Y + S(30);
             for (int i = 0; i < head.Length; i++)
                 Theme.Draw(g, head[i], Theme.Ui(8f), Theme.Muted, ColRect(c3, cols, i, y), i == 0 ? Theme.L : Theme.R);
@@ -506,7 +681,7 @@ namespace PingWatch
             foreach (SegmentStat s in Data.Segments)
             {
                 if (y > c3.Bottom - S(18)) break;
-                string[] v = { s.Label, Fmt.Ms(s.Median), Fmt.Ms(s.P95), Fmt.Ms(s.Max), s.LossPct.ToString("0.0", Fmt.Inv) + "%" };
+                string[] v = { s.Label, Bare(s.Median), Bare(s.P95), Bare(s.Max), s.LossPct.ToString("0.0", Fmt.Inv) + "%" };
                 for (int i = 0; i < v.Length; i++)
                 {
                     Color fg = i == 4 && s.LossPct >= 1 ? Theme.Bad : Theme.Text;
@@ -514,6 +689,11 @@ namespace PingWatch
                 }
                 y += S(24);
             }
+        }
+
+        static string Bare(double ms)
+        {
+            return double.IsNaN(ms) ? "-" : Math.Round(ms).ToString("0", Fmt.Inv);
         }
 
         static Rectangle ColRect(Rectangle area, float[] cols, int i, int y)
@@ -569,17 +749,132 @@ namespace PingWatch
         int contentH, scroll, dragY, dragScroll;
         bool dragging, overBar;
         int hover = -1, pressed = -1;
+        int cursor = -1;   // 고른 줄. 없으면 -1
+        bool byKey;        // 마지막으로 키보드로 골랐다. 마우스로 고른 줄에는 테두리를 그리지 않는다 (누른 곳은 보면 안다)
         public string EmptyText = "";
 
         protected ScrollList()
         {
-            SetStyle(ControlStyles.Selectable, true);
-            TabStop = true;
+            AllowFocus();
+        }
+
+        // 오른쪽 클릭 메뉴의 '내용 복사'로 넘길 글. null이면 메뉴를 띄우지 않는다.
+        protected virtual string CopyText(T item) { return null; }
+
+        void ShowCopyMenu(Point at)
+        {
+            int i = ItemAt(at);
+            string text = i < 0 ? null : CopyText(Items[i]);
+            if (text == null) return;
+            var menu = new ContextMenuStrip();
+            menu.Renderer = new DarkMenuRenderer();
+            menu.ShowImageMargin = false;
+            menu.Font = Theme.Ui(9.5f);
+            menu.Items.Add("내용 복사", null, delegate { Copy(text); });
+            menu.Closed += delegate { BeginInvoke(new Action(menu.Dispose)); };
+            menu.Show(this, at);
+        }
+
+        static void Copy(string text)
+        {
+            // 다른 프로그램이 클립보드를 잡고 있을 수 있어 몇 번 다시 해 본다.
+            try { Clipboard.SetDataObject(text, true, 5, 100); }
+            catch { }
+        }
+
+        protected override bool IsInputKey(Keys k)
+        {
+            return k == Keys.Up || k == Keys.Down || base.IsInputKey(k);
+        }
+
+        // 누를 수 있는 목록에서는 줄을 고르고 Enter나 Space로 펼친다. 보기만 하는 목록에서는 화면을 굴린다. Ctrl+C는 고른 줄을 복사한다.
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (e.KeyCode == Keys.C && e.Control)
+            {
+                string text = cursor >= 0 ? CopyText(Items[cursor]) : null;
+                if (text != null) Copy(text);
+                e.Handled = true;
+                return;
+            }
+            if (Clickable && Items.Count > 0)
+            {
+                e.Handled = PickByKey(e.KeyCode);
+                return;
+            }
+            int by;
+            switch (e.KeyCode)
+            {
+                case Keys.Up: by = -S(56); break;
+                case Keys.Down: by = S(56); break;
+                case Keys.PageUp: by = -Math.Max(S(56), Height - S(56)); break;
+                case Keys.PageDown: by = Math.Max(S(56), Height - S(56)); break;
+                case Keys.Home: by = -contentH; break;
+                case Keys.End: by = contentH; break;
+                default: return;
+            }
+            e.Handled = true;
+            scroll += by;
+            Clamp();
+            Invalidate();
+        }
+
+        // 줄을 고르는 키면 true. 고른 줄이 화면 밖으로 밀려나 있으면 지금 보이는 첫 줄에서 이어 간다.
+        bool PickByKey(Keys key)
+        {
+            bool seen = cursor >= 0 && TopOf(cursor) < scroll + Height && TopOf(cursor) + heights[cursor] > scroll;
+            int here = seen ? cursor : RowAt(scroll);
+            switch (key)
+            {
+                case Keys.Down: MoveCursor(seen ? here + 1 : here); return true;
+                case Keys.Up: MoveCursor(seen ? here - 1 : here); return true;
+                case Keys.PageDown: MoveCursor(Math.Max(here + 1, RowAt(TopOf(here) + Height))); return true;
+                case Keys.PageUp: MoveCursor(Math.Min(here - 1, RowAt(TopOf(here) - Height))); return true;
+                case Keys.Home: MoveCursor(0); return true;
+                case Keys.End: MoveCursor(Items.Count - 1); return true;
+                case Keys.Enter:
+                case Keys.Space:
+                    if (seen && byKey && IsClickable(Items[cursor])) OnItemClick(Items[cursor]);
+                    else MoveCursor(here);   // 어느 줄이 펼쳐질지 먼저 보여 준다
+                    return true;
+                default: return false;
+            }
+        }
+
+        int TopOf(int row)
+        {
+            int y = 0;
+            for (int i = 0; i < row; i++) y += heights[i] + S(10);
+            return y;
+        }
+
+        // 내용의 y 위치에 걸친 줄. 끝을 넘으면 마지막 줄.
+        int RowAt(int y)
+        {
+            int i = 0;
+            for (int bottom = heights[0] + S(10); bottom <= y && i < heights.Length - 1; bottom += heights[i] + S(10)) i++;
+            return i;
+        }
+
+        // 고른 줄을 옮기고 그 줄이 다 보이게 굴린다.
+        void MoveCursor(int to)
+        {
+            cursor = Math.Max(0, Math.Min(Items.Count - 1, to));
+            byKey = true;
+            int top = TopOf(cursor);
+            if (top < scroll) scroll = top;
+            else if (top + heights[cursor] > scroll + Height) scroll = Math.Min(top, top + heights[cursor] - Height);
+            Clamp();
+            Invalidate();
         }
 
         public void SetItems(IEnumerable<T> items)
         {
+            // 새 튐은 맨 위에 끼어드므로, 고른 줄은 번호가 아니라 내용으로 따라간다.
+            object chosen = cursor >= 0 ? (object)Items[cursor] : null;
             Items = items.ToList();
+            cursor = chosen == null ? -1 : Items.FindIndex(x => ReferenceEquals(x, chosen));
             Remeasure();
             Invalidate();
         }
@@ -653,7 +948,12 @@ namespace PingWatch
             for (int i = 0; i < Items.Count; i++)
             {
                 int h = heights[i];
-                if (y + h > 0 && y < Height) DrawItem(g, Items[i], new Rectangle(0, y, ItemWidth, h), Clickable && i == hover);
+                if (y + h > 0 && y < Height)
+                {
+                    var r = new Rectangle(0, y, ItemWidth, h);
+                    DrawItem(g, Items[i], r, Clickable && i == hover);
+                    if (i == cursor && byKey && Focused) Theme.Box(g, r, Color.Transparent, Theme.Accent, S(12));
+                }
                 y += h + S(10);
             }
             if (contentH > Height)
@@ -689,7 +989,8 @@ namespace PingWatch
         {
             base.OnMouseDown(e);
             Focus();
-            pressed = Clickable && e.Button == MouseButtons.Left ? ItemAt(e.Location) : -1;
+            if (e.Button != MouseButtons.Left) return;
+            pressed = Clickable ? ItemAt(e.Location) : -1;
             if (pressed >= 0 && !IsClickable(Items[pressed])) pressed = -1;
             if (contentH <= Height || e.X < Width - S(14)) return;
             Rectangle t = Thumb();
@@ -728,11 +1029,16 @@ namespace PingWatch
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
+            if (e.Button == MouseButtons.Right && !dragging) ShowCopyMenu(e.Location);
+            if (e.Button != MouseButtons.Left) return;
             bool wasDragging = dragging;
             dragging = false;
             int p = pressed;
             pressed = -1;
-            if (!wasDragging && p >= 0 && p < Items.Count && ItemAt(e.Location) == p) OnItemClick(Items[p]);
+            if (wasDragging || p < 0 || p >= Items.Count || ItemAt(e.Location) != p) return;
+            cursor = p;
+            byKey = false;
+            OnItemClick(Items[p]);
         }
 
         protected override void OnMouseLeave(EventArgs e)
@@ -773,6 +1079,11 @@ namespace PingWatch
             Relayout();
         }
 
+        protected override string CopyText(SpikeEvent e)
+        {
+            return SessionLog.Text(e);
+        }
+
         int ValueWidth(int width)
         {
             return width - S(26 + LabelW + 8 + 20);
@@ -797,24 +1108,25 @@ namespace PingWatch
             Theme.Box(g, new Rectangle(r.X + S(10), r.Y + S(14), S(4), rowH - S(28)), c, Color.Transparent, S(2));
 
             int x = r.X + S(26);
-            Theme.Draw(g, e.Start.ToString("HH:mm:ss"), Theme.Num(11f), Theme.Text, new Rectangle(x, r.Y, S(78), rowH), Theme.L);
-            x += S(80);
-            Theme.Draw(g, e.Seconds + "초", Theme.Ui(9f), Theme.Sub, new Rectangle(x, r.Y, S(38), rowH), Theme.L);
-            x += S(40);
+            Theme.Draw(g, Fmt.When(e.Start), Theme.Num(10.5f), Theme.Text, new Rectangle(x, r.Y, S(82), rowH), Theme.L);
+            x += S(84);
+            Theme.Draw(g, Fmt.Span(e.Seconds), Theme.Ui(9f), Theme.Sub, new Rectangle(x, r.Y, S(66), rowH), Theme.L);
+            x += S(66);
             // 구간 칩은 폭을 고정해서 이유 글자가 줄마다 같은 위치에서 시작하게 한다.
-            int chipW = S(96), chipH = S(24);
+            int chipW = S(86), chipH = S(24);
             var chip = new Rectangle(x, r.Y + (rowH - chipH) / 2, chipW, chipH);
             Theme.Box(g, chip, Theme.Fade(c, 42), Color.Transparent, chipH / 2);
             Theme.Draw(g, Categories.Short(e.Cat), Theme.Bold(8.5f), c, chip, Theme.C);
-            x += chipW + S(14);
+            x += chipW + S(12);
 
             Theme.Draw(g, isOpen ? "\uE70E" : "\uE70D", Theme.Glyph(9f), Theme.Sub, new Rectangle(r.Right - S(38), r.Y, S(24), rowH), Theme.C);
-            int peakW = S(118);
             bool bad = double.IsNaN(e.PeakExt) || e.PeakExt >= 100;
-            string peak = double.IsNaN(e.PeakExt) ? "외부 무응답"
+            string peak = e.IsLoss ? "손실 " + e.LossPct.ToString("0.0", Fmt.Inv) + "%"
+                : double.IsNaN(e.PeakExt) ? "외부 무응답"
                 : Fmt.Ms(e.PeakExt) + (double.IsNaN(e.PeakExcess) ? "" : " (+" + Math.Round(e.PeakExcess).ToString("0") + ")");
+            int peakW = Theme.Measure(peak, Theme.Num(10f)).Width + S(2);   // 남는 폭은 이유가 쓴다
             Theme.Draw(g, peak, Theme.Num(10f), bad ? Theme.Bad : Theme.Text, new Rectangle(r.Right - S(44) - peakW, r.Y, peakW, rowH), Theme.R);
-            Theme.Draw(g, e.Headline, Theme.Ui(9.5f), Theme.Text, new Rectangle(x, r.Y, Math.Max(0, r.Right - S(56) - peakW - x), rowH), Theme.L);
+            Theme.DrawRow(g, e.Headline, Theme.Ui(9.5f), Theme.Text, new Rectangle(x, r.Y, Math.Max(0, r.Right - S(58) - peakW - x), rowH));
             if (!isOpen) return;
 
             int y = r.Y + rowH;
@@ -838,6 +1150,11 @@ namespace PingWatch
         public FindingList()
         {
             EmptyText = "점검하는 중이에요";
+        }
+
+        protected override string CopyText(Finding f)
+        {
+            return "[" + MonitorEngine.LevelName(f.Level) + "] " + f.Text + (f.Fix.Length > 0 ? Environment.NewLine + "조치: " + f.Fix : "");
         }
 
         protected override int MeasureItem(Finding f, int width)
@@ -882,6 +1199,8 @@ namespace PingWatch
         {
             // Text를 읽을 때마다 창에 물어보지 않게 한다.
             SetStyle(ControlStyles.CacheText, true);
+            AllowFocus();
+            AccessibleRole = AccessibleRole.PushButton;
             Text = text;
             Primary = primary;
             Cursor = Cursors.Hand;
@@ -921,6 +1240,13 @@ namespace PingWatch
         }
         protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Invalidate(); }
         protected override void OnTextChanged(EventArgs e) { prefWidth = -1; base.OnTextChanged(e); Invalidate(); }
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (e.KeyCode != Keys.Space && e.KeyCode != Keys.Enter) return;
+            e.Handled = true;
+            OnClick(EventArgs.Empty);
+        }
 
         protected override void Render(Graphics g)
         {
@@ -928,7 +1254,7 @@ namespace PingWatch
             if (!Enabled) fill = Theme.Mix(fill, Theme.Bg, 0.55f);
             else if (down) fill = Theme.Mix(fill, Color.Black, 0.15f);
             else if (hover) fill = Theme.Mix(fill, Color.White, 0.08f);
-            Theme.Box(g, ClientRectangle, fill, Primary ? Color.Transparent : Theme.Border, S(10));
+            Theme.Box(g, ClientRectangle, fill, ShowRing ? Theme.Text : Primary ? Color.Transparent : Theme.Border, S(10));
             Color fg = !Enabled ? Theme.Muted : Primary ? Color.White : Theme.Text;
             Theme.Draw(g, Text, Theme.Bold(9.5f), fg, ClientRectangle, Theme.C);
         }
@@ -941,6 +1267,8 @@ namespace PingWatch
         public Toggle(string text)
         {
             SetStyle(ControlStyles.CacheText, true);
+            AllowFocus();
+            AccessibleRole = AccessibleRole.CheckButton;
             Text = text;
             Cursor = Cursors.Hand;
         }
@@ -962,11 +1290,25 @@ namespace PingWatch
             Checked = !Checked;
         }
 
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (e.KeyCode != Keys.Space) return;
+            e.Handled = true;
+            OnClick(EventArgs.Empty);
+        }
+
+        protected override void OnTextChanged(EventArgs e)
+        {
+            base.OnTextChanged(e);
+            Invalidate();
+        }
+
         protected override void Render(Graphics g)
         {
             int th = S(22), tw = S(40);
             var track = new Rectangle(0, (Height - th) / 2, tw, th);
-            Theme.Box(g, track, on ? Theme.Accent : Theme.Border, Color.Transparent, th / 2);
+            Theme.Box(g, track, on ? Theme.Accent : Theme.Border, ShowRing ? Theme.Text : Color.Transparent, th / 2);
             int kd = S(16);
             float kx = on ? track.Right - S(3) - kd : track.X + S(3);
             Theme.Dot(g, kx + kd / 2f, track.Y + th / 2f, kd, Color.White);

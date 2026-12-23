@@ -24,6 +24,7 @@ namespace PingWatch
         public bool Exiting;
         public readonly GameMode Game = new GameMode();
         public readonly StutterWatch Stutter;
+        public readonly HistoryStore History = new HistoryStore(HistoryStore.DefaultPath);   // 감시를 다시 시작해도 이어지는 10분 단위 기록
         int ticks;
 
         readonly MainForm form;
@@ -74,12 +75,34 @@ namespace PingWatch
         string updateNotified;              // 풍선으로 이미 알린 버전
         int balloonPage = PingWatch.MainForm.OptimizeIndex;   // 풍선을 누르면 열 화면
         public string UpdateStatus = "";    // 설정 화면에 보일 한 줄
+        LineTestResult line;                // 이번 실행에서 마지막으로 한 회선 검사
+
+        // 지금 연결된 네트워크에서 한 회선 검사 (없으면 null). 테더링이나 회사에서 잰 속도는 이 회선의 것이 아니다.
+        public LineTestResult Line
+        {
+            get { return line != null && line.Net == Engine.NetId ? line : null; }
+            set { line = value; }
+        }
+
+        // 게임이 끝난 뒤의 정리. 게임을 하는 동안에는 언제부터 언제까지 켜져 있었는지만 적어 둔다.
+        const int GameEndTicks = 5;         // 게임이 모두 꺼진 지 이만큼(약 10초) 지나야 끝난 것으로 본다
+        const int GameWaitTicks = 60;       // 끝나기 직전의 튐이나 손실이 가라앉기를 기다리는 한도 (약 2분)
+        const double GameMinMinutes = 3;    // 이보다 짧게 켰다 끈 것은 한 판으로 보지 않는다
+
+        sealed class GameRun
+        {
+            public DateTime Start, Seen;
+        }
+
+        readonly Dictionary<string, GameRun> games = new Dictionary<string, GameRun>(StringComparer.OrdinalIgnoreCase);
+        int gameGone;
 
         public TrayApp(bool startHidden, EventWaitHandle showSignal)
         {
             this.showSignal = showSignal;
             IsAdmin = new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
             Cfg = Settings.Load();
+            History.Load(Settings.LogRoot, Cfg.SpikeMs);
             // 버벅임 기록은 핑 감시와 따로 돈다 (감시를 다시 시작해도 이어지게). 로그는 지금 감시의 폴더에 남긴다.
             Stutter = new StutterWatch(() => Engine != null ? Engine.LogDir : Settings.LogRoot);
             Stutter.Start();
@@ -133,6 +156,7 @@ namespace PingWatch
                 if (++ticks % 2 == 0)
                 {
                     TickGameMode();
+                    TrackGame();
                     MaybeAutoSetup();
                     MaybeRegisterRunningGame();
                     // 게임이 켜졌는지 방금 확인한 직후에만 알린다 (게임 시작 직후 1~2초 사이에 풍선이 뜨지 않게).
@@ -162,7 +186,7 @@ namespace PingWatch
 
         void StartEngine()
         {
-            Engine = new MonitorEngine(Cfg, IsAdmin);
+            Engine = new MonitorEngine(Cfg, IsAdmin, History);
             Engine.Start();
         }
 
@@ -184,6 +208,64 @@ namespace PingWatch
         bool OnWifi()
         {
             return Engine.Snapshot().Wireless;
+        }
+
+        // 등록한 게임이 끝나면 그동안의 튐과 버벅임을 풍선으로 한 번 정리한다. 2초마다 불린다.
+        // 게임 중에는 아무것도 알리지 않는 대신, 끝난 뒤에 무슨 일이 있었는지는 창을 열지 않아도 알 수 있게.
+        void TrackGame()
+        {
+            if (Exiting) return;
+            string[] running = Game.RunningGames;
+            foreach (string exe in running)
+            {
+                GameRun g;
+                if (!games.TryGetValue(exe, out g)) games[exe] = g = new GameRun { Start = DateTime.Now };
+                g.Seen = DateTime.Now;
+            }
+            if (running.Length > 0) gameGone = 0;
+            if (running.Length > 0 || games.Count == 0 || ++gameGone < GameEndTicks) return;
+            // 튐과 손실은 가라앉아야 목록에 들어간다. 인터넷이 끊겨서 게임을 껐다면 바로 그 끊김이 빠지므로 조금 기다린다. 게임이 끝난 뒤에 시작된 것은 상관없다.
+            EngineSnapshot s = Engine.Snapshot();
+            DateTime to = games.Values.Max(r => r.Seen).AddSeconds(2);
+            bool unsettled = s.OpenSince <= to;
+            if (unsettled && gameGone < GameWaitTicks) return;
+            var runs = games.Where(kv => (kv.Value.Seen - kv.Value.Start).TotalMinutes >= GameMinMinutes).OrderBy(kv => kv.Value.Start).ToList();
+            games.Clear();
+            if (!Cfg.GameReport || runs.Count == 0) return;
+            DateTime from = runs[0].Value.Start;
+            Func<DateTime, bool> playing = t => runs.Any(kv => t >= kv.Value.Start && t <= kv.Value.Seen.AddSeconds(2));
+            // 게임을 하는 사이에 감시를 다시 시작했으면(설정 저장 등) 앞부분은 파일에만 있다.
+            SpikeEvent[] spikes = HistoryPage.Collect(Engine, from, to).Where(e => playing(e.Start)).ToArray();
+            string text = GameSummary(spikes, Stutter.CopyEvents().Where(e => playing(e.Start)).ToArray(), unsettled);
+            if (text == null) return;   // 아무 일도 없었다
+            balloonPage = spikes.Length == 0 && !unsettled ? PingWatch.MainForm.StutterIndex
+                : spikes.All(e => e.Start >= s.StartTime) ? PingWatch.MainForm.EventsIndex : PingWatch.MainForm.HistoryIndex;
+            tray.BalloonTipTitle = string.Join(", ", runs.Select(kv => GameScan.Title(kv.Key))) +
+                " · " + Fmt.Span((to - from).TotalSeconds);
+            tray.BalloonTipText = text;
+            tray.BalloonTipIcon = ToolTipIcon.Info;
+            tray.ShowBalloonTip(10000);
+        }
+
+        // "핑 튐 3회 (이 PC 업로드 2 · 통신사 너머 1) · 최대 214ms". 알릴 것이 없으면 null.
+        // unsettled: 아직 튀고 있어서 마지막 것은 세지 못했다.
+        internal static string GameSummary(SpikeEvent[] spikes, StutterEvent[] stutters, bool unsettled)
+        {
+            var lines = new List<string>();
+            if (unsettled) lines.Add("인터넷이 지금도 불안정해요");
+            SpikeEvent[] jumps = spikes.Where(e => !e.IsLoss).ToArray(), losses = spikes.Where(e => e.IsLoss).ToArray();
+            if (jumps.Length > 0)
+            {
+                double peak = jumps.Where(e => !double.IsNaN(e.PeakExt)).Select(e => e.PeakExt).DefaultIfEmpty(double.NaN).Max();
+                lines.Add("핑 튐 " + jumps.Length + "회 (" + string.Join(" · ", jumps.GroupBy(e => e.Kind).OrderByDescending(g => g.Count()).Take(3)
+                    .Select(g => SpikeKinds.Show(g.Key) + " " + g.Count())) + ")" + (double.IsNaN(peak) ? "" : " · 최대 " + Fmt.Ms(peak)));
+            }
+            if (losses.Length > 0) lines.Add("핑 손실 구간 " + losses.Length + "번 · 최대 " + losses.Max(e => e.LossPct).ToString("0.0", Fmt.Inv) + "%");
+            if (stutters.Length > 0)
+                lines.Add("버벅임 " + stutters.Length + "회 (" + string.Join(" · ", stutters.GroupBy(e => e.Kind).OrderByDescending(g => g.Count()).Select(g => g.Key + " " + g.Count())) + ")");
+            if (lines.Count == 0) return null;
+            lines.Add("누르면 왜 그랬는지 볼 수 있어요");
+            return string.Join("\n", lines);
         }
 
         // 게임 모드를 켜거나 끈다. 2초마다 도는 틱을 기다리지 않고 바로 반영한다.
@@ -923,7 +1005,7 @@ namespace PingWatch
             if (autoBalloon != null) return;   // 자동 설정 결과를 먼저 알린다
             FixInfo fi = Engine.CopyFixInfo();
             // 인터넷 연결까지 점검이 끝난 뒤에 한 번에 알린다 (먼저 PC 설정만, 나중에 랜카드를 따로 알리면 풍선이 두 번 뜬다).
-            if (!fi.Checked || fi.Gateway == null) return;
+            if (!fi.Checked || fi.NicName == null) return;
             List<FixItem> items = fi.Items();
             notifiedKinds.IntersectWith(items.Select(i => i.Kind));
             List<FixItem> fresh = items.Where(i => !notifiedKinds.Contains(i.Kind)).ToList();
@@ -1000,11 +1082,11 @@ namespace PingWatch
             string word;
             StateOf(s, out c, out word);
             side.SetStatus(c, word, "감시 " + Fmt.Duration(DateTime.Now - s.StartTime) + " · 튐 " + s.EventCount + "회");
-            side.SetBadge(1, s.EventCount);
-            side.SetBadge(3, Stutter.Count);
-            side.SetBadge(4, s.WarnCount);
+            side.SetBadge(PingWatch.MainForm.EventsIndex, s.EventCount);
+            side.SetBadge(PingWatch.MainForm.StutterIndex, Stutter.Count);
+            side.SetBadge(PingWatch.MainForm.ChecksIndex, s.WarnCount);
             // 최적화: 게임 전 점검에서 고칠 항목 수 + 게임 모드를 켜지 못했거나 지난번 설정이 안 되돌려졌으면 1 (창을 열지 않아도 보이게)
-            side.SetBadge(5, Engine.CopyFixInfo().Items().Count + (Game.State == GameMode.Phase.Failed || Game.PendingRestore ? 1 : 0));
+            side.SetBadge(PingWatch.MainForm.OptimizeIndex, Engine.CopyFixInfo().Items().Count + (Game.State == GameMode.Phase.Failed || Game.PendingRestore ? 1 : 0));
         }
 
         bool TipIsHot()
@@ -1070,6 +1152,7 @@ namespace PingWatch
             catch { }
             try { Engine.Stop(); }
             catch { }
+            History.Stop();
             try { tray.Dispose(); }
             catch { }
             try { if (iconHandle != IntPtr.Zero) Native.DestroyIcon(iconHandle); }

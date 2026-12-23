@@ -470,12 +470,18 @@ namespace PingWatch
             {
                 string dir = logDir();
                 Directory.CreateDirectory(dir);
-                var sb = new StringBuilder();
-                sb.AppendLine("[" + e.Start.ToString("HH:mm:ss") + "] " + e.Seconds + "초 · " + e.Kind + " · " + e.Headline);
-                foreach (string[] f in e.Facts) sb.AppendLine("    " + f[0] + ": " + f[1]);
-                File.AppendAllText(Path.Combine(dir, "stutter.txt"), sb.ToString(), new UTF8Encoding(true));
+                File.AppendAllText(Path.Combine(dir, "stutter.txt"), Text(e), new UTF8Encoding(true));
             }
             catch { }
+        }
+
+        // stutter.txt에 적고 '내용 복사'로 넘기는 글.
+        public static string Text(StutterEvent e)
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("[" + e.Start.ToString("yyyy-MM-dd HH:mm:ss", Fmt.Inv) + "] " + e.Seconds + "초 · " + e.Kind + " · " + e.Headline);
+            foreach (string[] f in e.Facts) sb.AppendLine("    " + f[0] + ": " + f[1]);
+            return sb.ToString();
         }
 
         static string Pct(double v)
@@ -513,10 +519,10 @@ namespace PingWatch
                 return null;
             };
 
-            string game = e.Game != null ? Path.GetFileNameWithoutExtension(e.Game) : null;
-            string[] others = e.Running.Skip(1).Select(x => Path.GetFileNameWithoutExtension(x)).ToArray();
-            string gameText = game == null ? "게임 모드를 켠 동안" : game + (e.GameModeOn ? " (게임 모드 켜 둠)" : "");
-            if (others.Length > 0) gameText += " · 같이 켜진 게임: " + string.Join(", ", others);
+            string[] others = e.Running.Skip(1).ToArray();
+            string otherNames = string.Join(", ", others.Select(GameScan.Title));
+            string gameText = e.Game == null ? "게임 모드를 켠 동안" : GameScan.Title(e.Game) + (e.GameModeOn ? " (게임 모드 켜 둠)" : "");
+            if (others.Length > 0) gameText += " · 같이 켜진 게임: " + otherNames;
             e.Facts.Add(new[] { "게임", gameText });
 
             e.Facts.Add(new[] { "CPU", "최고 " + Pct(e.PeakCpu) + (e.Cpu ? " (한계)" : "") +
@@ -534,7 +540,7 @@ namespace PingWatch
             foreach (string o in others)
             {
                 double[] a;
-                if (use.TryGetValue(o, out a)) otherUse.Add(o + " (CPU " + Pct(a[0]) + ", 메모리 " + Gb(a[2]) + ")");
+                if (use.TryGetValue(Path.GetFileNameWithoutExtension(o), out a)) otherUse.Add(GameScan.Title(o) + " (CPU " + Pct(a[0]) + ", 메모리 " + Gb(a[2]) + ")");
             }
             if (otherUse.Count > 0) e.Facts.Add(new[] { "다른 게임", string.Join(", ", otherUse) });
 
@@ -547,7 +553,7 @@ namespace PingWatch
                 e.Headline = "메모리 부족 " + Pct(e.PeakMem) + (s != null ? " · " + s + " " + Gb(mem.First(kv => kv.Key == s).Value) : "");
                 advice = s != null ? s + "처럼 메모리를 많이 쓰는 프로그램을 게임 중엔 꺼 주세요."
                                    : "메모리가 모자라요. 게임 중엔 다른 프로그램을 줄여 주세요.";
-                if (others.Length > 0) advice += " 같이 켜 둔 " + string.Join(", ", others) + "도 메모리를 차지해요. 중요한 게임을 할 때는 끄는 게 가장 효과가 커요.";
+                if (others.Length > 0) advice += " 같이 켜 둔 " + otherNames + "도 메모리를 차지해요. 중요한 게임을 할 때는 끄는 게 가장 효과가 커요.";
                 advice += " 자주 그러면 메모리 증설을 고려하세요.";
             }
             else if (e.Cpu)
@@ -559,7 +565,7 @@ namespace PingWatch
                 e.Headline = "CPU 한계 " + Pct(e.PeakCpu) + (s != null ? " · " + s + " " + Pct(cpu.First(kv => kv.Key == s).Value)
                                                               : gameTop ? " · 게임이 대부분 사용" : "");
                 if (s != null)
-                    advice = s + "가 CPU를 많이 썼어요. 게임 중엔 꺼 주세요." +
+                    advice = s + "이(가) CPU를 많이 썼어요. 게임 중엔 꺼 주세요." +
                              (e.GameModeOn ? " 게임 모드는 이런 프로그램의 우선순위를 자동으로 낮춰요(관리자 실행 필요)." : " 게임 모드를 켜 두면 이런 프로그램의 우선순위를 자동으로 낮춰요.");
                 else if (gameTop)
                     advice = "게임 자체가 CPU를 거의 다 썼어요. 게임의 최대 프레임(FPS 상한)이나 그래픽 옵션을 낮춰 보세요.";

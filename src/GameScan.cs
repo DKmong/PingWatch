@@ -104,6 +104,12 @@ namespace PingWatch
             return null;
         }
 
+        // 화면에 보일 게임 이름. Catalog에 없으면 실행 파일 이름.
+        public static string Title(string exe)
+        {
+            return CatalogName(exe) ?? Path.GetFileNameWithoutExtension(exe);
+        }
+
         public static List<FoundGame> Run()
         {
             return Scan(false);

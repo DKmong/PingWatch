@@ -27,7 +27,9 @@ namespace PingWatch
         static readonly string[] FixKinds = { "refresh", "mouse", "wingamemode", "gamebar", "adapter", "do" };
         readonly Dictionary<string, FlatButton> fixButtons = new Dictionary<string, FlatButton>();
         readonly FlatButton router = new FlatButton("관리 화면 열기", false);
+        readonly FlatButton lineTest = new FlatButton("회선 검사", false);
 
+        const float FixRowH = 56;
         Rectangle left, fixCard, routerCard, statusBox;
         int yGames, yApps, yNever, yFixRows;
         string saveMsg = "", fixMsg = "";
@@ -59,10 +61,10 @@ namespace PingWatch
                 b.Click += delegate { OnFixClick(k); };
                 fixButtons[k] = b;
             }
-            foreach (Control c in new Control[] { autoLimit, powerBoost, priority, findGames, save, now, router }.Concat(fixButtons.Values))
+            foreach (Control c in new Control[] { autoLimit, powerBoost, priority, findGames, save, now, router, lineTest }.Concat(fixButtons.Values))
                 c.BackColor = Theme.Card;
             admin.BackColor = Theme.CardHi;
-            foreach (Control c in new Control[] { games, findGames, autoLimit, powerBoost, priority, apps, mbps, never, save, now, admin, router }
+            foreach (Control c in new Control[] { admin, games, findGames, autoLimit, powerBoost, priority, apps, mbps, never, save, now, router, lineTest }
                                      .Concat(fixButtons.Values))
                 Controls.Add(c);
             admin.Visible = !app.IsAdmin;
@@ -73,6 +75,11 @@ namespace PingWatch
             save.Click += delegate { Save(); };
             now.Click += delegate { app.ToggleGameMode(); };
             findGames.Click += delegate { PickGames(); };
+            lineTest.Click += delegate
+            {
+                using (var dlg = new LineTestForm(app)) dlg.ShowDialog(FindForm());
+                Invalidate();   // 잰 값이 아래 단계에 들어간다
+            };
             router.Click += delegate
             {
                 if (string.IsNullOrEmpty(fix.Gateway)) return;
@@ -102,16 +109,12 @@ namespace PingWatch
         {
             fixing = true;
             foreach (FlatButton b in fixButtons.Values) b.Enabled = false;
-            fixMsg = "고치는 중이에요...";
-            fixColor = Theme.Sub;
-            Invalidate();
+            ShowFixMessage("고치는 중이에요...", Theme.Sub);
             app.RunFix(kind, result =>
             {
                 fixing = false;
                 foreach (FlatButton b in fixButtons.Values) b.Enabled = true;
-                fixMsg = result;
-                fixColor = result == "고쳤어요" ? Theme.Ok : Theme.Bad;
-                Invalidate();
+                ShowFixMessage(result, result == "고쳤어요" ? Theme.Ok : Theme.Bad);
             });
         }
 
@@ -119,6 +122,7 @@ namespace PingWatch
         {
             fixMsg = text ?? "";
             fixColor = color;
+            PerformLayout();   // 긴 말은 두 줄이 되어 카드가 늘어난다
             Invalidate();
         }
 
@@ -201,12 +205,12 @@ namespace PingWatch
             left = new Rectangle(b.X, b.Y, lw, b.Height);
             int rx = left.Right + gap, rw = b.Right - rx;
             // 고칠 항목 수만큼 늘린다 (최대 6줄). 남는 높이는 공유기 도우미가 쓴다.
-            fixCard = new Rectangle(rx, b.Y, rw, S(70) + Math.Max(1, fixRows.Count) * S(54) + S(36));
+            fixCard = new Rectangle(rx, b.Y, rw, S(70) + Math.Max(1, fixRows.Count) * S(FixRowH) + S(14) + Math.Max(S(16), Theme.WrapHeight(fixMsg, Theme.Ui(8.5f), rw - S(40))));
             routerCard = new Rectangle(rx, fixCard.Bottom + gap, rw, Math.Max(S(120), b.Bottom - fixCard.Bottom - gap));
 
             int x = left.X + S(20), w = left.Width - S(40);
-            statusBox = new Rectangle(x, left.Y + S(48), w, S(70));
-            admin.SetBounds(statusBox.Right - admin.PreferredWidth - S(12), statusBox.Y + (statusBox.Height - S(32)) / 2, admin.PreferredWidth, S(32));
+            statusBox = new Rectangle(x, left.Y + S(48), w, app.IsAdmin ? S(88) : S(112));   // 관리자가 아니면 안내 아래에 단추가 들어간다
+            admin.SetBounds(statusBox.X + S(34), statusBox.Bottom - S(42), admin.PreferredWidth, S(32));
             // 작은 창(최소 높이)에서도 아래 버튼과 겹치지 않게 촘촘히 쌓는다.
             yGames = statusBox.Bottom + S(10);
             int findW = findGames.PreferredWidth;
@@ -228,7 +232,8 @@ namespace PingWatch
 
             yFixRows = fixCard.Y + S(70);
             PlaceFixButtons();
-            router.SetBounds(routerCard.Right - S(20) - router.PreferredWidth, routerCard.Y + S(70), router.PreferredWidth, S(30));
+            router.SetBounds(routerCard.Right - S(20) - router.PreferredWidth, routerCard.Y + S(66), router.PreferredWidth, S(30));
+            lineTest.SetBounds(router.Left, routerCard.Y + S(100), router.Width, S(30));
         }
 
         void OnFixClick(string kind)
@@ -239,15 +244,9 @@ namespace PingWatch
                 try
                 {
                     Process.Start("ms-settings:display-advanced");
-                    fixMsg = "'새로 고침 빈도'를 가장 높은 값으로 고르면 자동으로 다시 확인해요";
-                    fixColor = Theme.Sub;
+                    ShowFixMessage("'새로 고침 빈도'를 가장 높은 값으로 고르면 자동으로 다시 확인해요", Theme.Sub);
                 }
-                catch
-                {
-                    fixMsg = "설정을 열지 못했어요: 설정 > 시스템 > 디스플레이 > 고급 디스플레이";
-                    fixColor = Theme.Bad;
-                }
-                Invalidate();
+                catch { ShowFixMessage("설정을 열지 못했어요: 설정 > 시스템 > 디스플레이 > 고급 디스플레이", Theme.Bad); }
                 return;
             }
             if (AutoSetupBlocks()) return;
@@ -292,7 +291,7 @@ namespace PingWatch
                 if (at >= 0)
                 {
                     int bw = Math.Max(S(76), b.PreferredWidth);
-                    b.SetBounds(fx + fw - bw, yFixRows + at * S(54) + S(6), bw, S(32));
+                    b.SetBounds(fx + fw - bw, yFixRows + at * S(FixRowH) + S(6), bw, S(32));
                     if (b.Enabled == fixing) b.Enabled = !fixing;
                     want = !fixRows[at].NeedAdmin || app.IsAdmin;
                 }
@@ -399,7 +398,7 @@ namespace PingWatch
                     break;
                 default:
                     dot = Theme.Muted;
-                    title = "꺼짐 · 게임할 때 '지금 켜기'를 누르세요";
+                    title = "꺼짐 · 게임할 때 '지금 켜기'를 눌러요";
                     // 켜면 하는 일. 끄면 모두 원래대로 돌아간다. 되돌리다 실패했으면 그 내용을 대신 보여 준다.
                     detail = gmSummary.Length > 0 ? gmSummary
                         : "업로드·업데이트 제한" + (powerBoost.Checked ? ", 전원 고성능" : "") + ", 백그라운드 우선순위 낮춤" +
@@ -421,17 +420,16 @@ namespace PingWatch
             }
             Theme.Box(g, statusBox, Theme.CardHi, Color.Transparent, S(12));
             Theme.Dot(g, statusBox.X + S(20), statusBox.Y + S(24), S(10), dot);
-            int tw = statusBox.Width - S(40) - (admin.Visible ? admin.Width + S(12) : 0);
+            int tw = statusBox.Width - S(40), dy = statusBox.Y + S(36);
             Theme.Draw(g, title, Theme.Bold(10f), Theme.Text, new Rectangle(statusBox.X + S(34), statusBox.Y + S(12), tw, S(24)), Theme.L);
-            Theme.Draw(g, detail, Theme.Ui(8.5f), Theme.Sub, new Rectangle(statusBox.X + S(34), statusBox.Y + S(36), tw, statusBox.Height - S(40)),
-                Theme.Wrap | TextFormatFlags.EndEllipsis);
+            Theme.Draw(g, detail, Theme.Ui(8.5f), Theme.Sub, new Rectangle(statusBox.X + S(34), dy, tw, (app.IsAdmin ? statusBox.Bottom - S(4) : admin.Top - S(2)) - dy), Theme.Fold);
 
-            Theme.Draw(g, "게임 · 제한에서 빼고, 켜져 있는 동안 버벅임을 기록해요", Theme.Ui(8.5f), Theme.Sub, new Rectangle(x, yGames, w, S(18)), Theme.L);
+            Theme.Draw(g, "게임 · 제한에서 빼고 켜진 동안 버벅임을 기록해요", Theme.Ui(8.5f), Theme.Sub, new Rectangle(x, yGames, w, S(18)), Theme.L);
             Theme.Draw(g, "항상 제한할 프로그램", Theme.Ui(8.5f), Theme.Sub, new Rectangle(x, yApps, apps.Width, S(18)), Theme.L);
             Theme.Draw(g, "상한 Mbps", Theme.Ui(8.5f), Theme.Sub, new Rectangle(mbps.Left, yApps, mbps.Width, S(18)), Theme.L);
             Theme.Draw(g, "자동 제한·우선순위에서 뺄 프로그램 (방송·음성 등)", Theme.Ui(8.5f), Theme.Sub, new Rectangle(x, yNever, w, S(18)), Theme.L);
-            int my = save.Top - S(22);
-            Theme.Draw(g, saveMsg, Theme.Ui(8.5f), saveColor, new Rectangle(x, my, w, S(20)), Theme.L);
+            int mh = Math.Min(S(48), Theme.WrapHeight(saveMsg, Theme.Ui(8.5f), w));
+            Theme.Draw(g, saveMsg, Theme.Ui(8.5f), saveColor, new Rectangle(x, save.Top - S(6) - mh, w, mh), Theme.Fold);
         }
 
         void RenderFixes(Graphics g)
@@ -440,29 +438,30 @@ namespace PingWatch
             Theme.Box(g, r, Theme.Card, Theme.Border, S(16));
             int x = r.X + S(20), w = r.Width - S(40);
             Theme.Draw(g, "게임 전 점검 · 바로 고치기", Theme.Bold(11f), Theme.Text, new Rectangle(x, r.Y + S(16), w, S(26)), Theme.L);
-            Theme.Draw(g, "게임에 영향을 주는 설정을 버튼 하나로 고쳐요 (한 번만 하면 돼요)", Theme.Ui(8.5f), Theme.Sub, new Rectangle(x, r.Y + S(42), w, S(18)), Theme.L);
+            Theme.Draw(g, "버튼 하나로 고쳐요 · 한 번만 하면 돼요", Theme.Ui(8.5f), Theme.Sub, new Rectangle(x, r.Y + S(42), w, S(18)), Theme.L);
 
             int y = yFixRows;
             if (!fix.Checked)
                 Theme.Draw(g, "점검이 끝나면 여기에 보여요", Theme.Ui(9f), Theme.Muted, new Rectangle(x, y, w, S(22)), Theme.L);
             else if (fixRows.Count == 0)
                 Theme.Draw(g, "고칠 항목이 없어요\n주사율 · 마우스 · 게임 모드 · 게임 바 · 랜카드 절전 · 전송 최적화 모두 정상", Theme.Ui(9f), Theme.Ok,
-                    new Rectangle(x, y, w, S(48)), Theme.Wrap);
+                    new Rectangle(x, y, w, S(54)), Theme.Wrap);
             else
             {
                 for (int i = 0; i < fixRows.Count; i++)
                 {
                     FixItem row = fixRows[i];
-                    int ry = yFixRows + i * S(54);
+                    int ry = yFixRows + i * S(FixRowH);
                     int bw = Math.Max(S(76), fixButtons[row.Kind].PreferredWidth);
                     int rtw = w - bw - S(12);
-                    Theme.Draw(g, row.Title, Theme.Bold(9.5f), Theme.Text, new Rectangle(x, ry, rtw, S(22)), Theme.L);
-                    Theme.Draw(g, row.Desc, Theme.Ui(8.5f), Theme.Sub, new Rectangle(x, ry + S(22), rtw, S(20)), Theme.L);
+                    Theme.Draw(g, row.Title, Theme.Bold(9.5f), Theme.Text, new Rectangle(x, ry, rtw, S(20)), Theme.L);
+                    Theme.Draw(g, row.Desc, Theme.Ui(8.5f), Theme.Sub, new Rectangle(x, ry + S(20), rtw, S(31)), Theme.Fold);
                     if (row.NeedAdmin && !app.IsAdmin)
                         Theme.Draw(g, "관리자 필요", Theme.Ui(8.5f), Theme.Warn, new Rectangle(x + w - S(80), ry + S(6), S(80), S(32)), Theme.R);
                 }
             }
-            Theme.Draw(g, fixMsg, Theme.Ui(8.5f), fixColor, new Rectangle(x, r.Bottom - S(30), w, S(20)), Theme.L);
+            int my = yFixRows + Math.Max(1, fixRows.Count) * S(FixRowH);
+            Theme.Draw(g, fixMsg, Theme.Ui(8.5f), fixColor, new Rectangle(x, my, w, r.Bottom - S(12) - my), Theme.Wrap);
         }
 
         void RenderRouter(Graphics g)
@@ -471,40 +470,55 @@ namespace PingWatch
             Theme.Box(g, r, Theme.Card, Theme.Border, S(16));
             int x = r.X + S(20), w = r.Width - S(40);
             Theme.Draw(g, "공유기 QoS 도우미 · ipTIME", Theme.Bold(11f), Theme.Text, new Rectangle(x, r.Y + S(16), w, S(26)), Theme.L);
-            Theme.Draw(g, "같은 집 다른 기기가 회선을 꽉 채우지 못하게 하는 설정이에요", Theme.Ui(8.5f), Theme.Sub, new Rectangle(x, r.Y + S(42), w, S(18)), Theme.L);
-            int infoW = w - router.Width - S(10);
-            Theme.Draw(g, "이 PC  " + (fix.Ip ?? "-"), Theme.Ui(9f), Theme.Text, new Rectangle(x, r.Y + S(66), infoW, S(20)), Theme.L);
-            Theme.Draw(g, "MAC  " + (fix.Mac ?? "-"), Theme.Ui(9f), Theme.Text, new Rectangle(x, r.Y + S(86), infoW, S(20)), Theme.L);
-            Theme.Draw(g, noRouter ? "공유기 없이 바로 연결됨" : "공유기  " + (fix.Gateway ?? "-"), Theme.Ui(9f), Theme.Text, new Rectangle(x, r.Y + S(106), infoW, S(20)), Theme.L);
+            Theme.Draw(g, "다른 기기가 회선을 꽉 채우지 못하게 막아요", Theme.Ui(8.5f), Theme.Sub, new Rectangle(x, r.Y + S(42), w, S(18)), Theme.L);
+            int infoW = w - router.Width - S(4);   // MAC 주소는 공유기에 옮겨 적어야 해서 끝까지 보여야 한다
+            Theme.Draw(g, "이 PC " + (fix.Ip ?? "-"), Theme.Ui(9f), Theme.Text, new Rectangle(x, r.Y + S(66), infoW, S(20)), Theme.L);
+            Theme.Draw(g, "MAC " + (fix.Mac ?? "-"), Theme.Ui(9f), Theme.Text, new Rectangle(x, r.Y + S(86), infoW, S(20)), Theme.L);
+            Theme.Draw(g, noRouter ? "공유기 없이 바로 연결됨" : "공유기 " + (fix.Gateway ?? "-"), Theme.Ui(9f), Theme.Text, new Rectangle(x, r.Y + S(106), infoW, S(20)), Theme.L);
 
+            // 회선 검사를 했으면 잰 속도로 계산한 숫자를 그대로 넣을 수 있게 보여 준다.
+            LineTestResult line = app.Line;
+            bool numbers = line != null && line.HasQos;
             string[] steps =
             {
                 "① 수동 IP 할당: 위 MAC에 이 IP를 고정",
-                "② QoS 설정: 실행, 전체 대역폭 = 측정 속도의 85~90%",
+                "② QoS 설정: 실행, 전체 대역폭 = " + (numbers ? "다운 " + LineTestResult.Qos(line.DownMbps) + " · 업 " + LineTestResult.Qos(line.UpMbps) + "Mbps"
+                    : line == null ? "'회선 검사' 속도의 90%" : line.Wireless ? "유선으로 검사한 속도의 90%" : "가입한 상품 속도의 90%"),
                 "③ 사용자 규칙: 이 PC 최소 보장 (다운 5 · 업 2Mbps)",
-                "④ 사용자 규칙: 다른 기기 IP 범위 최대 제한 (업로드 70~80%)",
-                "⑤ 켠 뒤 속도 재측정 (QoS를 켜면 최대 속도가 줄 수 있음)",
+                "④ 사용자 규칙: 다른 기기 IP 범위 최대 제한 (업로드 " + (numbers ? Math.Max(1, (int)(line.UpMbps * 0.75)) + "Mbps" : "70~80%") + ")",
+                "⑤ 켠 뒤 '회선 검사'를 다시 해서 핑이 덜 늘어나는지 확인",
             };
             int y = r.Y + S(136);
             if (noRouter)
             {
                 // 설정할 공유기가 없으므로 단계와 권고 대신 안내 한 줄만.
-                Theme.Draw(g, "공유기가 없는 연결이라 이 도우미는 쓸 일이 없어요", Theme.Ui(8.5f), Theme.Muted, new Rectangle(x, y, w, S(18)), Theme.L);
+                Theme.Draw(g, "공유기가 없는 연결이라 쓸 일이 없어요", Theme.Ui(8.5f), Theme.Muted, new Rectangle(x, y, w, S(18)), Theme.L);
                 return;
             }
-            string hint = otherDeviceSpikes > 0
-                ? "최근 '다른 기기·통신사' 튐 " + otherDeviceSpikes + "회: 다른 기기 영향일 수 있어 공유기 QoS를 권해요"
+            bool wantQos = line != null ? line.NeedsQos : otherDeviceSpikes > 0;
+            string hint = line != null
+                ? (line.NeedsQos ? "크게 쓰는 동안 핑이 " + Fmt.Ms(line.Rise) + " 늘어요. " + (line.Wireless ? "유선으로 다시 검사하면 QoS 숫자를 알려 드려요" : "공유기 QoS를 권해요")
+                    : line.OwnLimit ? "이 PC가 낼 수 있는 속도까지는 핑이 거의 안 늘어요" : "회선을 꽉 채워도 핑이 거의 안 늘어요. QoS는 필요 없어요")
+                : otherDeviceSpikes > 0
+                ? "최근 '다른 기기·통신사' 튐 " + otherDeviceSpikes + "회: 다른 기기 영향인지 '회선 검사'로 확인해 보세요"
                 : "아직 다른 기기 영향으로 보이는 튐은 없어요";
             int hintH = Theme.WrapHeight(hint, Theme.Ui(8.5f), w);
+            if (r.Bottom - S(14) - hintH < y) return;   // 고칠 항목이 많아 자리가 없다. 그것부터 고치면 다시 보인다
             int limit = r.Bottom - S(14) - hintH - S(8);
-            foreach (string st in steps)
+            int[] hs = steps.Select(st => Theme.WrapHeight(st, Theme.Ui(8.5f), w)).ToArray();
+            bool all = y + hs.Sum() + S(4) * (hs.Length - 1) <= limit;
+            for (int i = 0; i < steps.Length; i++)
             {
-                int h = Theme.WrapHeight(st, Theme.Ui(8.5f), w);
-                if (y + h > limit) break;   // 창이 작으면 뒤쪽 단계는 생략
-                Theme.Draw(g, st, Theme.Ui(8.5f), Theme.Text, new Rectangle(x, y, w, h), Theme.Wrap);
-                y += h + S(4);
+                // 창이 작아서 다 못 보여 주면 더 있다는 것을 알린다.
+                if (!all && y + hs[i] + S(20) > limit)
+                {
+                    if (y + S(16) <= limit) Theme.Draw(g, "창을 키우면 " + steps.Length + "단계까지 보여요", Theme.Ui(8.5f), Theme.Muted, new Rectangle(x, y, w, S(16)), Theme.L);
+                    break;
+                }
+                Theme.Draw(g, steps[i], Theme.Ui(8.5f), Theme.Text, new Rectangle(x, y, w, hs[i]), Theme.Wrap);
+                y += hs[i] + S(4);
             }
-            Theme.Draw(g, hint, Theme.Ui(8.5f), otherDeviceSpikes > 0 ? Theme.Warn : Theme.Muted, new Rectangle(x, r.Bottom - S(14) - hintH, w, hintH), Theme.Wrap);
+            Theme.Draw(g, hint, Theme.Ui(8.5f), wantQos ? Theme.Warn : line != null ? Theme.Ok : Theme.Muted, new Rectangle(x, r.Bottom - S(14) - hintH, w, hintH), Theme.Wrap);
         }
     }
 }

@@ -8,7 +8,8 @@ namespace PingWatch
     // 할 일마다 지금 상태(이미 됐는지, 이 앱에서 고칠 수 있는지)를 같이 보여 준다. 통신사 너머는 집에서 못 고치므로 맨 뒤.
     static class Guide
     {
-        public static List<GuideItem> Build(SpikeEvent[] events, FixInfo fix, Settings cfg, bool isAdmin)
+        // watchedHours: 이번 감시를 켜 둔 시간. 짧으면 '몰린 시간대'를 말하지 않는다 (그 시간만 봤으니 몰려 보이는 것이다).
+        public static List<GuideItem> Build(SpikeEvent[] events, FixInfo fix, Settings cfg, bool isAdmin, double watchedHours)
         {
             var items = new List<GuideItem>();
             foreach (var g in events.GroupBy(e => e.Kind))
@@ -18,20 +19,20 @@ namespace PingWatch
                 it.Kind = g.Key;
                 it.Count = list.Count;
                 it.Total = events.Length;
-                it.Meta = Meta(list);
+                it.Meta = Meta(list, watchedHours);
                 items.Add(it);
             }
             return items.OrderBy(i => i.Fix == Fixability.No ? 1 : 0).ThenByDescending(i => i.Count).ToList();
         }
 
         // 의심 프로그램과 몰린 시간대
-        static string Meta(List<SpikeEvent> list)
+        static string Meta(List<SpikeEvent> list, double watchedHours)
         {
             var parts = new List<string>();
             var sus = list.Where(e => e.Suspect.Length > 0).GroupBy(e => e.Suspect, StringComparer.OrdinalIgnoreCase)
                           .OrderByDescending(x => x.Count()).Take(3).Select(x => x.Key + " " + x.Count() + "회").ToList();
             if (sus.Count > 0) parts.Add("의심 프로그램: " + string.Join(", ", sus));
-            if (list.Count >= 3)
+            if (list.Count >= 3 && watchedHours >= 3)
             {
                 var hour = list.GroupBy(e => e.Start.Hour).OrderByDescending(x => x.Count()).First();
                 // 절반 이상이 한 시간대에 몰렸을 때만 의미가 있다.
@@ -45,6 +46,8 @@ namespace PingWatch
             return list.Where(e => e.Suspect.Length > 0).GroupBy(e => e.Suspect, StringComparer.OrdinalIgnoreCase)
                        .OrderByDescending(x => x.Count()).Select(x => x.Key).Take(3).ToList();
         }
+
+        const string AskIsp = "'지난 기록' 화면에서 보고서를 만들어 통신사에 AS 요청 (시간대·구간·경로가 정리돼 있어요)";
 
         // 게임 모드는 직접 켠다. 어디서 켜는지 한마디.
         static string TurnOnHint(bool isAdmin)
@@ -65,6 +68,32 @@ namespace PingWatch
 
             switch (kind)
             {
+                case SpikeKinds.Link:
+                    it.Fix = Fixability.Yes;
+                    it.Why = "튀는 동안 랜선이나 와이파이 연결 자체가 끊겨 있었어요.";
+                    s.Add(new GuideStep(StepState.Todo, "유선이면 랜선을 양쪽 모두 다시 꽂기. 반복되면 랜선" + (noRouter ? "을" : "과 공유기 포트를") + " 바꾸기"));
+                    s.Add(new GuideStep(StepState.Todo, "와이파이면 공유기와 가까이서 쓰고 무선 랜카드 드라이버 업데이트"));
+                    if (nicPower)
+                    {
+                        s.Add(new GuideStep(StepState.Todo, "랜카드 절전 끄기 · 지금 켜져 있어요. 최적화 화면 '게임 전 점검'에서 버튼 하나로 (관리자)"));
+                        it.OpensOptimize = true;
+                    }
+                    if (fix.UsbNic) s.Add(new GuideStep(StepState.Todo, "USB 랜 어댑터는 다른 USB 포트에 꽂아 보기 (허브 말고 본체에 직접)"));
+                    break;
+
+                case SpikeKinds.Loss:
+                    int near = list.Count(e => e.Cat == Category.Local), far = list.Count - near;
+                    it.Fix = near > 0 ? Fixability.Yes : list.Any(e => e.Cat != Category.Beyond) ? Fixability.Partly : Fixability.No;
+                    it.Why = "핑 숫자는 멀쩡해 보여도 패킷이 띄엄띄엄 빠졌어요. 게임에서는 순간이동하거나 입력이 씹히는 것으로 느껴져요.";
+                    if (near > 0)
+                        s.Add(new GuideStep(StepState.Todo, "내 PC 가까이에서 빠진 " + near + "번 · 와이파이면 유선으로, 유선이면 랜선과 " + (noRouter ? "모뎀" : "공유기") + " 포트 바꾸기"));
+                    if (far > 0)
+                    {
+                        s.Add(new GuideStep(StepState.Todo, "그 너머에서 빠진 " + far + "번 · 모뎀" + (noRouter ? "을" : "과 공유기를") + " 껐다 켜 보기"));
+                        s.Add(new GuideStep(StepState.Todo, "계속되면 " + AskIsp));
+                    }
+                    break;
+
                 case SpikeKinds.Local:
                     it.Fix = Fixability.Yes;
                     it.Why = noRouter
@@ -197,22 +226,22 @@ namespace PingWatch
                         it.Why = "이 PC는 조용했는데 통신사 첫 장비 너머부터 늘었어요. 통신사 쪽에서 생긴 지연이에요." +
                                  (list.Any(e => e.Cat == Category.Remote) ? " (통신사 구간을 더 재지 못해서 통신사 망 안인지 그 너머인지는 구분하지 못했어요)" : "");
                         s.Add(new GuideStep(StepState.Todo, "반복되면 모뎀을 껐다 켜고 케이블이 잘 꽂혀 있는지 확인"));
-                        s.Add(new GuideStep(StepState.Todo, "그래도 반복되면 통신사 AS 요청 · 로그 폴더의 events.txt에 튄 시각과 구간이 남아 있어요"));
+                        s.Add(new GuideStep(StepState.Todo, "그래도 반복되면 " + AskIsp));
                         break;
                     }
                     it.Why = "이 PC는 조용했는데 공유기 너머부터 늘었어요. 같은 집 다른 기기가 회선을 쓰거나, 통신사 회선 문제예요." +
                              (list.Any(e => e.Cat == Category.Remote) ? " (통신사 첫 구간을 못 재서 집 회선인지 그 너머인지는 구분하지 못했어요)" : "");
                     s.Add(new GuideStep(StepState.Todo, "튈 때 집의 다른 기기(PC·폰·TV·콘솔)가 영상·다운로드·업로드 중이었는지 확인"));
-                    s.Add(new GuideStep(StepState.Todo, "그랬다면 공유기 QoS로 다른 기기를 제한 (최적화 화면의 ipTIME 도우미)"));
+                    s.Add(new GuideStep(StepState.Todo, "그랬다면 공유기 QoS로 다른 기기를 제한 (최적화 화면의 '회선 검사'가 넣을 숫자를 알려 줘요)"));
                     s.Add(new GuideStep(StepState.Todo, "아무도 안 쓰는데 반복되면 광랜 단말기(모뎀)와 공유기를 껐다 켜기"));
-                    s.Add(new GuideStep(StepState.Todo, "그래도 반복되면 통신사 AS 요청 · 로그 폴더의 events.txt에 튄 시각과 구간이 남아 있어요"));
+                    s.Add(new GuideStep(StepState.Todo, "그래도 반복되면 " + AskIsp));
                     it.OpensOptimize = true;
                     break;
 
                 default:   // 통신사 너머
                     it.Fix = Fixability.No;
                     it.Why = "집과 통신사 첫 구간은 멀쩡하고, 그 너머 인터넷 경로에서 늘었어요. 집에서는 고칠 수 없어요.";
-                    s.Add(new GuideStep(StepState.Info, "특정 시간대에 몰리면 통신사 쪽 혼잡이에요. 자주 반복되면 events.txt의 시각을 들고 통신사에 문의"));
+                    s.Add(new GuideStep(StepState.Info, "특정 시간대에 몰리면 통신사 쪽 혼잡이에요. 자주 반복되면 " + AskIsp));
                     s.Add(new GuideStep(StepState.Info, "게임에서 서버 지역을 고를 수 있으면 가까운 서버로"));
                     break;
             }

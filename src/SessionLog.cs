@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
@@ -8,6 +9,10 @@ namespace PingWatch
     // 감시 한 번당 폴더 하나: samples.csv(1초마다), events.txt(튐마다), summary.txt(튐마다 갱신 + 종료 시).
     sealed class SessionLog : IDisposable
     {
+        public const string KindLabel = "이유";         // events.txt에서 분류가 적힌 줄
+        public const string NoReply = "외부 무응답";    // 최대 핑 자리에 적는 말
+        const string DirFormat = "yyyy-MM-dd_HHmmss";
+
         static readonly Encoding Utf8Bom = new UTF8Encoding(true);
         public readonly string Dir;
         readonly object gate = new object();
@@ -30,7 +35,7 @@ namespace PingWatch
             string dir = root;
             try
             {
-                dir = Path.Combine(root, start.ToString("yyyy-MM-dd_HHmmss"));
+                dir = Path.Combine(root, start.ToString(DirFormat, CultureInfo.InvariantCulture));
                 Directory.CreateDirectory(dir);
                 return new SessionLog(dir);
             }
@@ -40,6 +45,22 @@ namespace PingWatch
                 s.failed = true;
                 return s;
             }
+        }
+
+        // 기록 파일의 줄들. 지금 쓰고 있거나 엑셀로 열어 둔 파일도 읽을 수 있게 연다.
+        public static IEnumerable<string> Lines(string path)
+        {
+            using (var s = new StreamReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete), Encoding.UTF8))
+            {
+                string line;
+                while ((line = s.ReadLine()) != null) yield return line;
+            }
+        }
+
+        // 기록 폴더의 이름에서 감시를 시작한 시각을 읽는다. 이 앱이 만든 폴더가 아니면 false.
+        public static bool StartOf(string dir, out DateTime start)
+        {
+            return DateTime.TryParseExact(Path.GetFileName(dir), DirFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out start);
         }
 
         // 오래된 기록 폴더를 지운다. 이 앱이 만든 이름(yyyy-MM-dd_HHmmss)이고 그 시각과 마지막으로 쓴 때가 모두 keepDays일보다 오래된 폴더만 지우고,
@@ -65,8 +86,7 @@ namespace PingWatch
                     string name = Path.GetFileName(dir);
                     if (string.Equals(name, keepName, StringComparison.OrdinalIgnoreCase)) continue;
                     DateTime t;
-                    if (!DateTime.TryParseExact(name, "yyyy-MM-dd_HHmmss", CultureInfo.InvariantCulture, DateTimeStyles.None, out t)) continue;
-                    if (t >= limit) continue;
+                    if (!StartOf(dir, out t) || t >= limit) continue;
                     // 며칠씩 이어진 감시는 시작한 날이 오래됐어도 최근까지 쓴 기록이다.
                     bool recent = false;
                     foreach (string file in Directory.GetFiles(dir))
@@ -105,7 +125,7 @@ namespace PingWatch
                     }
                     var sb = new StringBuilder("시각,").Append(gwLabel).Append("ms,통신사ms");
                     foreach (Target t in targets) if (!t.Local) sb.Append(",").Append(t.Label).Append("ms");
-                    sb.Append(",업로드KBps,다운로드KBps,CPU%,튐");
+                    sb.Append(",업로드KBps,다운로드KBps,CPU%,튐,구간");
                     csv.WriteLine(sb.ToString());
                 }
                 catch { Fail(); }
@@ -137,7 +157,7 @@ namespace PingWatch
         }
 
         // 빈 칸 = 손실
-        public void Sample(DateTime now, Target gw, Target hop, Target[] exts, double up, double down, double cpu, bool spike)
+        public void Sample(DateTime now, Target gw, Target hop, Target[] exts, double up, double down, double cpu, Verdict v)
         {
             lock (gate)
             {
@@ -151,11 +171,26 @@ namespace PingWatch
                     sb.Append(',').Append(up.ToString("0", CultureInfo.InvariantCulture));
                     sb.Append(',').Append(down.ToString("0", CultureInfo.InvariantCulture));
                     sb.Append(',').Append(cpu.ToString("0", CultureInfo.InvariantCulture));
-                    sb.Append(',').Append(spike ? "Y" : "");
+                    sb.Append(v.Spike ? ",Y," + Categories.Short(v.Cat) : ",,");
                     csv.WriteLine(sb.ToString());
                 }
                 catch { Fail(); }
             }
+        }
+
+        // events.txt에 적고 '내용 복사'로 넘기는 글. 첫 줄만 읽어도 '언제, 얼마나, 어디서, 왜'가 보이게 하고, 근거는 들여 쓴 줄로 뒤에 둔다.
+        // PastLog.Parse가 이 형식을 다시 읽으므로 고칠 때는 같이 고친다.
+        public static string Text(SpikeEvent e)
+        {
+            string peak = e.IsLoss ? "손실 " + e.LossPct.ToString("0.0", CultureInfo.InvariantCulture) + "%"
+                : double.IsNaN(e.PeakExt) ? NoReply
+                : "최대 " + Fmt.Ms(e.PeakExt) + (double.IsNaN(e.PeakExcess) ? "" : "(" + e.PeakExcess.ToString("+0;-0;+0", CultureInfo.InvariantCulture) + ")");
+            var sb = new StringBuilder();
+            sb.Append('[').Append(e.Start.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)).Append("] ").Append(e.Seconds).Append("초 · ")
+              .Append(Categories.Short(e.Cat)).Append(" · ").Append(peak).Append(" · ").AppendLine(e.Headline);
+            sb.Append("    ").Append(KindLabel).Append(": ").AppendLine(e.Kind);
+            foreach (string[] f in e.Facts) sb.Append("    ").Append(f[0]).Append(": ").AppendLine(f[1]);
+            return sb.ToString();
         }
 
         public void Event(SpikeEvent e)
@@ -170,9 +205,7 @@ namespace PingWatch
                         events = new StreamWriter(Path.Combine(Dir, "events.txt"), true, Utf8Bom);
                         events.AutoFlush = true;
                     }
-                    // 첫 줄만 읽어도 '언제, 얼마나, 어디서, 왜'가 보이게 하고, 근거는 들여 쓴 줄로 뒤에 둔다.
-                    events.WriteLine("[" + e.Start.ToString("HH:mm:ss") + "] " + e.Seconds + "초 · " + Categories.Short(e.Cat) + " · " + e.Headline);
-                    foreach (string[] f in e.Facts) events.WriteLine("    " + f[0] + ": " + f[1]);
+                    events.Write(Text(e));
                 }
                 catch { Fail(); }
             }

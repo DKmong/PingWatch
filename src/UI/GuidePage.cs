@@ -136,7 +136,7 @@ namespace PingWatch
             Settings cfg = app.Cfg;
             if (force || s.EventCount != shownCount || !ReferenceEquals(fi, shownFix) || !ReferenceEquals(cfg, shownCfg))
             {
-                List<GuideItem> items = Guide.Build(eng.CopyEvents(), fi, cfg, app.IsAdmin);
+                List<GuideItem> items = Guide.Build(eng.CopyEvents(), fi, cfg, app.IsAdmin, (DateTime.Now - s.StartTime).TotalHours);
                 list.SetItems(items);
                 shownCount = s.EventCount;
                 shownFix = fi;

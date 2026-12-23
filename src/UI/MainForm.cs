@@ -17,8 +17,8 @@ namespace PingWatch
 
         // 내용이 다 들어가는 최소 창 크기(배율 1 기준). 최적화 화면의 게임 모드 카드가 다 들어가는 높이.
         const int MinClientW = 940, MinClientH = 700;
-        public const int OptimizeIndex = 5;   // pages 배열에서 최적화 화면의 위치
-        public const int SettingsIndex = 6;   // 설정 화면의 위치
+        // pages 배열에서 화면의 위치. 사이드바의 순서와 같다.
+        public const int EventsIndex = 1, HistoryIndex = 2, StutterIndex = 4, ChecksIndex = 5, OptimizeIndex = 6, SettingsIndex = 7;
 
         // 모니터 배율대로 키우되, 그 배율로 최소 창이 작업 영역에 안 들어가면(예: 1366x768에 125%)
         // 들어가는 만큼만 키운다. 제목 표시줄과 여백 몫으로 40을 더해 계산한다.
@@ -47,7 +47,7 @@ namespace PingWatch
 
             Checks = new ChecksPage(app);
             Optimize = new OptimizePage(app);
-            pages = new Page[] { new DashboardPage(), new EventsPage(app), new GuidePage(app), new StutterPage(app), Checks, Optimize, new SettingsPage(app) };
+            pages = new Page[] { new DashboardPage(app), new EventsPage(app), new HistoryPage(app), new GuidePage(app), new StutterPage(app), Checks, Optimize, new SettingsPage(app) };
             host.Dock = DockStyle.Fill;
             host.BackColor = Theme.Bg;
             foreach (Page p in pages)
@@ -72,6 +72,26 @@ namespace PingWatch
             for (int i = 0; i < pages.Length; i++) pages[i].Visible = i == index;
             Side.SelectedIndex = index;
             app.RefreshNow(true);
+        }
+
+        // Ctrl+1~8로 화면을 바로 열고, Ctrl+Tab으로 다음 화면, Ctrl+Shift+Tab으로 앞 화면.
+        protected override bool ProcessCmdKey(ref Message msg, Keys keys)
+        {
+            Keys key = keys & Keys.KeyCode;
+            if ((keys & Keys.Control) != 0 && (keys & Keys.Alt) == 0)
+            {
+                if (key >= Keys.D1 && key < Keys.D1 + pages.Length)
+                {
+                    ShowPage(key - Keys.D1);
+                    return true;
+                }
+                if (key == Keys.Tab)
+                {
+                    ShowPage((current + ((keys & Keys.Shift) != 0 ? pages.Length - 1 : 1)) % pages.Length);
+                    return true;
+                }
+            }
+            return base.ProcessCmdKey(ref msg, keys);
         }
 
         public void UpdateView(EngineSnapshot s, bool force)

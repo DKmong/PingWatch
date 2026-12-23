@@ -20,6 +20,7 @@ namespace PingWatch
         public bool Direct;        // 공유기 없이 바로 연결됨: Gateway에는 대신 핑할 주소가 들어 있다
         public bool SelfGateway;   // 그 주소가 이 PC 자신의 주소
         public bool V6;            // IPv6로만 연결됨
+        public string Via = "";    // 외부로 나가는 길이 이 랜카드가 아니면 그 어댑터의 이름 (인터넷 전체를 태우는 VPN 등)
     }
 
     sealed class CheckResult
@@ -65,6 +66,7 @@ namespace PingWatch
             NetworkInterface pick = null;
             IPAddress pickGw = null;
             int pickIndex = -1;
+            string via = "";
             foreach (NetworkInterface n in all)
             {
                 if (n.OperationalStatus != OperationalStatus.Up) continue;
@@ -86,7 +88,11 @@ namespace PingWatch
                     }
                 }
                 catch { continue; }
-                if (gw == null) continue;
+                if (gw == null)
+                {
+                    if (index == best) via = n.Description;
+                    continue;
+                }
                 if (index == best || pick == null)
                 {
                     pick = n;
@@ -108,6 +114,7 @@ namespace PingWatch
             ctx.Nic = pick;
             ctx.Wireless = pick.NetworkInterfaceType == NetworkInterfaceType.Wireless80211;
             ctx.Description = pick.Description;
+            if (pickIndex != best) ctx.Via = via;
             return ctx;
         }
 
@@ -259,6 +266,7 @@ namespace PingWatch
             }
 
             r.Fix.NicName = net.Nic.Name;
+            r.Fix.NicDescription = net.Description;
             // 공유기가 없으면 열어 볼 설정 페이지도 없다.
             r.Fix.Gateway = net.Direct || net.V6 ? null : net.Gateway.ToString();
             try
@@ -530,12 +538,80 @@ namespace PingWatch
             }
         }
 
-        // 외부까지 가는 길에서 '통신사 첫 구간'을 찾는다: 핑에 응답하는 첫 공인 IP 구간.
-        // 사설 IP 구간은 집 안(이중 공유기 등)일 수 있어 건너뛴다.
-        public static IPAddress FindIspHop(IPAddress gateway, IPAddress dest, Func<bool> cancel, out int ttlFound)
+        // 외부까지 가는 길에서 '통신사 첫 구간'을 찾는다: 인터넷 회선을 건너 처음 나오는 통신사 장비.
+        // 처음 나오는 공인 IP 앞의 사설 IP는 집 안(이중 공유기 등)일 수 있어 건너뛴다. 공인 IP여도 공유기만큼 가까우면 통신사가 건물 안에 둔 장비라 건너뛴다:
+        // 회선은 그 뒤에 있어서, 그런 장비로 재면 회선이 꽉 차서 늘어난 핑이 '통신사 너머'로 보이고 집에서 못 고친다고 하게 된다.
+        // direct: 그 장비에 직접 핑을 보내도 답한다. false면 핑에는 답하지 않아서 TTL을 줄여 보내는 방법으로만 잴 수 있다. 찾지 못하면 null.
+        public static RouteHop FindIspHop(IPAddress gateway, IPAddress dest, Func<bool> cancel, out bool direct)
         {
-            ttlFound = 0;
-            var hops = new List<KeyValuePair<int, IPAddress>>();
+            direct = false;
+            bool v4 = dest.AddressFamily == AddressFamily.InterNetwork;
+            RouteHop[] route = v4 ? RouteTrace.Run(dest, 3, true, cancel) : RouteV6(dest, cancel);
+            double least = GatewayRtt(route, gateway), rtt;
+            // 와이파이가 바빠서 경로를 잴 때 공유기까지 느렸다면, 그 값과 견주어서는 통신사 장비가 모두 '가까운 장비'로 보인다. 같은 때의 값끼리 견준다.
+            Answers(gateway, 0, out rtt);
+            if (!double.IsNaN(rtt) && !(least <= rtt)) least = rtt;
+            foreach (RouteHop h in AfterLine(route, gateway))
+            {
+                if (cancel()) break;
+                direct = Answers(h.Address, 0, out rtt);
+                if (direct && rtt - least < 1) continue;   // 경로를 잴 때만 늦게 답했을 뿐 실제로는 가까운 장비
+                if (direct || (v4 && Answers(dest, h.Ttl, out rtt))) return h;
+            }
+            direct = false;
+            return null;
+        }
+
+        static double GatewayRtt(RouteHop[] route, IPAddress gateway)
+        {
+            RouteHop h = route.FirstOrDefault(x => gateway.Equals(x.Address));
+            return h == null ? 0 : h.Rtt;
+        }
+
+        // 회선 너머의 통신사 장비들, 가까운 것부터. IPv6 경로에는 시간이 없어서 여기서는 거리로 거르지 않는다.
+        internal static IEnumerable<RouteHop> AfterLine(RouteHop[] route, IPAddress gateway)
+        {
+            double least = GatewayRtt(route, gateway);
+            bool isp = false;
+            foreach (RouteHop h in route)
+            {
+                if (h.Reached || h.Ttl > 8) yield break;
+                if (h.Address == null || h.Address.Equals(gateway) || (!isp && IsPrivate(h.Address))) continue;
+                isp = true;
+                if (!(h.Rtt - least < 1)) yield return h;
+            }
+        }
+
+        // 공유기를 재는 방법: 0 = 직접, 1 = 핑에는 답하지 않아 TTL로. 둘 다 안 되면 0 (응답 없는 대상으로 남는다).
+        public static int GatewayTtl(NetContext net, IPAddress dest)
+        {
+            double rtt;
+            if (net.Direct || net.V6 || dest.AddressFamily != AddressFamily.InterNetwork || Answers(net.Gateway, 0, out rtt)) return 0;
+            return Answers(dest, 1, out rtt) ? 1 : 0;
+        }
+
+        // 네 번 가운데 세 번은 답하는지. 매초 보낼 것이라 어쩌다 한 번 답하는 장비는 쓰지 않는다. least: 가장 빠른 응답.
+        static bool Answers(IPAddress to, int ttl, out double least)
+        {
+            int missed = 0;
+            least = double.NaN;
+            using (var pinger = new Pinger(ttl))
+            {
+                for (int i = 0; i < 4 && missed < 2; i++)
+                {
+                    double rtt;
+                    pinger.Send(to, 1000);
+                    if (!pinger.Take(2000, out rtt) || double.IsNaN(rtt)) missed++;
+                    else if (!(rtt >= least)) least = rtt;
+                }
+            }
+            return missed < 2;
+        }
+
+        // IPv6에서는 TTL을 정해 한꺼번에 보내는 방법(RouteTrace)을 쓸 수 없어 한 구간씩 찾는다.
+        static RouteHop[] RouteV6(IPAddress dest, Func<bool> cancel)
+        {
+            var hops = new List<RouteHop>();
             using (var ping = new Ping())
             {
                 byte[] buf = new byte[32];
@@ -545,26 +621,24 @@ namespace PingWatch
                     try { r = ping.Send(dest, 1000, buf, new PingOptions(ttl, true)); }
                     catch { continue; }
                     if (r.Status == IPStatus.Success) break;
-                    if (r.Status == IPStatus.TtlExpired && r.Address != null) hops.Add(new KeyValuePair<int, IPAddress>(ttl, r.Address));
-                }
-                foreach (var h in hops)
-                {
-                    if (cancel()) return null;
-                    if (h.Value.Equals(gateway) || IsPrivate(h.Value)) continue;
-                    int ok = 0;
-                    for (int i = 0; i < 3; i++)
-                    {
-                        try { if (ping.Send(h.Value, 1000).Status == IPStatus.Success) ok++; }
-                        catch { }
-                    }
-                    if (ok >= 2)
-                    {
-                        ttlFound = h.Key;
-                        return h.Value;
-                    }
+                    if (r.Status == IPStatus.TtlExpired && r.Address != null) hops.Add(new RouteHop { Ttl = ttl, Address = r.Address });
                 }
             }
-            return null;
+            return hops.ToArray();
+        }
+
+        // 네트워크를 구분하는 짧은 부호. 같은 공유기에 같은 방식(유선, 무선, VPN)으로 연결돼 있으면 같다.
+        // 기록 파일에 공유기의 MAC 주소를 그대로 적지 않으려고 짧은 값(FNV-1a)으로 줄인다.
+        // ask: 윈도우가 공유기의 MAC 주소를 모르면 물어본다. sure: 그 주소로 만들었다. 알아내지 못하면 IP 주소로 만드는데, 그건 집집마다 같을 수 있다.
+        public static string NetworkId(NetContext net, bool ask, out bool sure)
+        {
+            byte[] mac = net.Direct || net.V6 ? null : Native.MacOf(net.Gateway, net.IfIndex, ask);
+            sure = mac != null || net.Direct || net.V6;
+            string key = (mac != null ? BitConverter.ToString(mac) : net.Direct ? net.Description : net.Gateway.ToString()) + (net.Wireless ? "/w" : "/l") +
+                (net.Via.Length > 0 ? "/" + net.Via : "");
+            uint h = 2166136261;
+            foreach (char c in key) h = unchecked((h ^ c) * 16777619);
+            return h.ToString("x8");
         }
 
         public static bool IsPrivate(IPAddress ip)

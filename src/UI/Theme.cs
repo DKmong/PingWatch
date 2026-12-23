@@ -139,10 +139,27 @@ namespace PingWatch
         public const TextFormatFlags R = TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis;
         public const TextFormatFlags C = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine;
         public const TextFormatFlags Wrap = TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.WordBreak;
+        // 칸보다 길면 온전히 들어가는 줄까지만 보이고 끝에 …이 붙는다. TextBoxControl이 없으면 …은 안 붙고 마지막 줄이 반쯤 잘려 보인다.
+        public const TextFormatFlags Fold = Wrap | TextFormatFlags.EndEllipsis | TextFormatFlags.TextBoxControl;
 
         public static void Draw(Graphics g, string s, Font f, Color c, Rectangle r, TextFormatFlags flags)
         {
+            // 배율에 따라 글자의 줄 높이가 칸보다 1~2픽셀 커진다(125%, 175%). 그 때문에 한 줄이 통째로 빠지지 않게 조금 봐준다.
+            if ((flags & Fold) == Fold) r.Height += S(2);
             TextRenderer.DrawText(g, s, f, r, c, flags | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+        }
+
+        // 목록 한 줄에 들어가는 글. 한 줄에 다 안 들어가면 두 줄로 접어 세로 가운데에 그린다.
+        public static void DrawRow(Graphics g, string s, Font f, Color c, Rectangle r)
+        {
+            Size one = Measure(s, f);
+            if (one.Width <= r.Width)
+            {
+                Draw(g, s, f, c, r, L);
+                return;
+            }
+            int h = Math.Min(WrapHeight(s, f, r.Width), one.Height * 2);
+            Draw(g, s, f, c, new Rectangle(r.X, r.Y + (r.Height - h) / 2, r.Width, h), Fold);
         }
 
         // Graphics 없는 MeasureText 오버로드는 NoPadding을 무시해서 폭이 크게 나온다. 화면 DC로 잰다(UI 스레드 전용).

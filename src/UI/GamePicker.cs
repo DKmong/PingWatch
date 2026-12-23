@@ -163,7 +163,7 @@ namespace PingWatch
             int pad = Theme.S(20), w = ClientSize.Width - pad * 2;
             Theme.Draw(e.Graphics, "설치된 게임", Theme.Bold(13f), Theme.Text, new Rectangle(pad, Theme.S(16), w, Theme.S(28)), Theme.L);
             Theme.Draw(e.Graphics, status, Theme.Ui(8.5f), Theme.Sub, new Rectangle(pad, Theme.S(48), w, Theme.S(40)),
-                Theme.Wrap | TextFormatFlags.EndEllipsis);
+                Theme.Fold);
         }
     }
 }

@@ -15,8 +15,95 @@ namespace PingWatch
         public long Mem = -1;   // 실제 메모리 사용량(작업 집합) 바이트
     }
 
+    // 랜카드 하나의 지금 상태와 누적 통계.
+    struct LinkStats
+    {
+        public bool Known;        // 읽었다 (랜카드가 없어졌으면 false)
+        public bool Up;           // 랜선이나 와이파이가 연결돼 있다
+        public long Sent, Received, Errors;
+        public long Mbps;         // 링크 속도 (모르면 0)
+    }
+
     static class Native
     {
+        [DllImport("iphlpapi.dll")]
+        static extern int GetIfEntry2(IntPtr row);
+
+        [DllImport("iphlpapi.dll")]
+        static extern int GetIpNetEntry2(IntPtr row);
+
+        [DllImport("iphlpapi.dll")]
+        static extern int SendARP(uint dest, uint source, byte[] mac, ref int length);
+
+        // MIB_IF_ROW2에서 쓰는 자리 (32비트와 64비트가 같다)
+        const int IfRowSize = 1352, IfIndex = 8, IfOperStatus = 1156, IfMediaState = 1164, IfSpeed = 1192,
+            IfInOctets = 1208, IfInErrors = 1240, IfOutOctets = 1280, IfOutErrors = 1312;
+
+        // 랜카드 상태를 한 번에 읽는다. NetworkInterface는 만들 때의 상태를 그대로 들고 있어서 랜선이 빠진 것을 알려 주지 않는다.
+        public static LinkStats Link(int ifIndex)
+        {
+            var s = new LinkStats();
+            IntPtr row = Marshal.AllocHGlobal(IfRowSize);
+            try
+            {
+                Marshal.Copy(new byte[IfRowSize], 0, row, IfRowSize);
+                Marshal.WriteInt32(row, IfIndex, ifIndex);
+                if (GetIfEntry2(row) != 0) return s;
+                s.Known = true;
+                s.Up = Marshal.ReadInt32(row, IfOperStatus) == 1 /*IfOperStatusUp*/ && Marshal.ReadInt32(row, IfMediaState) != 2 /*MediaConnectStateDisconnected*/;
+                s.Sent = Marshal.ReadInt64(row, IfOutOctets);
+                s.Received = Marshal.ReadInt64(row, IfInOctets);
+                s.Errors = Marshal.ReadInt64(row, IfInErrors) + Marshal.ReadInt64(row, IfOutErrors);
+                ulong bps = (ulong)Marshal.ReadInt64(row, IfSpeed);
+                s.Mbps = bps == ulong.MaxValue ? 0 : (long)(bps / 1000000);
+                return s;
+            }
+            catch { return s; }
+            finally { Marshal.FreeHGlobal(row); }
+        }
+
+        // MIB_IPNET_ROW2에서 쓰는 자리 (32비트와 64비트가 같다)
+        const int NetRowSize = 88, NetAddress = 4, NetIfIndex = 28, NetMac = 40, NetMacLength = 72, NetState = 76;
+
+        // 같은 랜 안에 있는 장비의 MAC 주소. 알아내지 못하면 null. 윈도우가 통신하면서 알아 둔 것을 읽기만 한다.
+        // ask: 윈도우도 모르면 물어본다. SendARP는 알던 주소까지 지우고 다시 묻는 동안 나가는 패킷(게임 포함)을 세우므로, 알고 있을 때는 절대 부르지 않는다.
+        public static byte[] MacOf(IPAddress ip, int ifIndex, bool ask)
+        {
+            if (ip.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork) return null;
+            var mac = new byte[6];
+            int length = mac.Length;
+            IntPtr row = Marshal.AllocHGlobal(NetRowSize);
+            try
+            {
+                Marshal.Copy(new byte[NetRowSize], 0, row, NetRowSize);
+                Marshal.WriteInt16(row, 0, 2 /*AF_INET*/);
+                Marshal.Copy(ip.GetAddressBytes(), 0, new IntPtr(row.ToInt64() + NetAddress), 4);
+                Marshal.WriteInt32(row, NetIfIndex, ifIndex);
+                if (GetIpNetEntry2(row) == 0 && Marshal.ReadInt32(row, NetState) >= 2 /*0, 1 = 아직 모름*/ && Marshal.ReadInt32(row, NetMacLength) == mac.Length)
+                {
+                    Marshal.Copy(new IntPtr(row.ToInt64() + NetMac), mac, 0, mac.Length);
+                    return mac;
+                }
+                return ask && SendARP(BitConverter.ToUInt32(ip.GetAddressBytes(), 0), 0, mac, ref length) == 0 && length == mac.Length ? mac : null;
+            }
+            catch { return null; }
+            finally { Marshal.FreeHGlobal(row); }
+        }
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        static extern uint RegisterWindowMessageW(string name);
+
+        [DllImport("user32.dll")]
+        static extern bool ChangeWindowMessageFilter(uint message, uint action);
+
+        // 관리자 권한으로 켜져 있으면 탐색기가 보내는 '작업 표시줄이 새로 생겼다'는 알림을 윈도우가 막는다.
+        // 그러면 로그온 직후에 켜졌거나 탐색기가 다시 시작됐을 때 트레이 아이콘이 영영 나타나지 않으므로, 그 알림만 받게 한다.
+        public static void AllowTaskbarCreated()
+        {
+            try { ChangeWindowMessageFilter(RegisterWindowMessageW("TaskbarCreated"), 1 /*MSGFLT_ADD*/); }
+            catch { }
+        }
+
         [StructLayout(LayoutKind.Sequential)]
         struct IO_COUNTERS
         {

@@ -58,9 +58,10 @@ namespace PingWatch
         string shownStage, pathText = "";
         bool verdictDirty;
 
-        public DashboardPage()
+        public DashboardPage(TrayApp app)
         {
             Title = "대시보드";
+            chart.RangeChanged += delegate { app.RefreshNow(true); };
             Controls.Add(verdict);
             Controls.Add(tiles);
             Controls.Add(chart);
@@ -70,8 +71,8 @@ namespace PingWatch
         protected override void LayoutBody(Rectangle b)
         {
             int gap = S(14), y = b.Y;
-            verdict.SetBounds(b.X, y, b.Width, S(100));
-            y += S(100) + gap;
+            verdict.SetBounds(b.X, y, b.Width, S(112));   // 가장 작은 창에서 설명 세 줄이 들어가는 높이
+            y += S(112) + gap;
             tiles.SetBounds(b.X, y, b.Width, S(126));
             y += S(126) + gap;
             int statsH = S(72);
@@ -118,13 +119,25 @@ namespace PingWatch
                 SetVerdict("\uE916", Theme.Accent, "평소 핑을 재는 중이에요", "처음 10번 측정으로 기준값을 잡아요. 게임을 켜고 그대로 두세요.");
             else if (s.SpikingNow)
                 SetVerdict("\uE7BA", Theme.Bad, "지금 핑이 튀고 있어요", "알림 없이 조용히 기록하는 중이에요. 끝나면 튐 기록에 원인이 정리돼요.");
+            else if (s.Losing)
+                SetVerdict("\uE7BA", Theme.Warn, "패킷이 띄엄띄엄 빠지고 있어요", "핑 숫자는 멀쩡해 보여도 게임에서는 순간이동이나 입력 씹힘으로 느껴져요. 멎으면 튐 기록에 어느 구간에서 빠졌는지 정리돼요.");
+            else if (s.RaisedMs > 0)
+                SetVerdict("\uE7BA", Theme.Warn, "핑이 계속 높은 상태예요 · 평소보다 +" + Fmt.Ms(s.RaisedMs),
+                    "잠깐 튀는 것이 아니라 느린 채로 이어지고 있어요. 회선이 붐비거나 통신사 경로가 바뀌었을 때 이래요. '지난 기록'에서 어느 시간대에 이런지 볼 수 있어요.");
             else if (s.EventCount == 0)
                 SetVerdict("\uE73E", Theme.Ok, "안정적이에요", "아직 튐이 없어요. 게임하는 동안 켜두면 알림 없이 조용히 기록해요.");
             else
             {
                 Category top = s.Tops[0];
-                SetVerdict("\uE9D9", Theme.For(top), "유력 원인: " + string.Join(" / ", s.Tops.Select(c => Categories.Short(c))),
-                    Categories.Advice(top, s.Wireless));
+                OwnCause own = s.Own;
+                string cause = own != null ? SpikeKinds.Show(own.Kind) : string.Join(" / ", s.Tops.Select(c => Categories.Short(c)));
+                // 한참 전에 튄 것 때문에 지금도 문제가 있는 것처럼 보이지 않게, 조용해진 지 5분이 지나면 지금 상태를 앞세운다.
+                if (s.SinceSpikeSec >= 300)
+                    SetVerdict("\uE73E", Theme.Ok, "안정적이에요" + (double.IsInfinity(s.SinceSpikeSec) ? "" : " · 마지막 튐 " + Fmt.Span(Math.Floor(s.SinceSpikeSec / 60) * 60) + " 전"),
+                        "이번 감시에서는 주로 " + cause + (own != null ? " 때문에" : "에서") + " 튀었어요. 할 일은 '튐 해결 가이드'에 순서대로 있어요.");
+                else
+                    SetVerdict("\uE9D9", Theme.For(top), "유력 원인: " + cause + (own != null && own.Count < s.EventCount ? " · " + s.EventCount + "회 중 " + own.Count + "회" : ""),
+                        own != null ? own.Advice : Categories.Advice(top, s.Wireless));
             }
 
             var list = new List<TileData>();
@@ -161,9 +174,10 @@ namespace PingWatch
                     d.Badge = "튐";
                     d.ValueColor = Theme.Bad;
                 }
-                d.Sub = t.NoReply
-                    ? "핑을 막아 둔 서버라 판정에서 뺐어요"
-                    : "평소 " + Fmt.Ms(t.Median) + " · 손실 " + t.LossPct.ToString("0.0", Fmt.Inv) + "%";
+                // 칸이 좁아서 '평소'와 '흔들림'의 단위는 위의 핑과 같이 본다.
+                if (!t.NoReply && !double.IsNaN(t.Usual)) d.Side = "평소 " + Math.Round(t.Usual).ToString("0", Fmt.Inv);
+                d.Sub = t.NoReply ? (t.Local ? "핑을 안 받아 못 재요" : "핑을 안 받아서 뺐어요")
+                    : "손실 " + (t.LossPct > 0 ? t.LossPct.ToString("0.0", Fmt.Inv) : "0") + "% · 흔들림 " + Math.Round(t.Jitter).ToString("0", Fmt.Inv);
                 list.Add(d);
             }
             if (force || !SameTiles(tiles.Tiles, list))
@@ -173,7 +187,7 @@ namespace PingWatch
             }
 
             // 시간 축이 움직이므로 그래프는 매초 다시 그린다. 이름과 색은 대상이 바뀔 때만 새로 만든다.
-            chart.Points = app.Engine.CopyHistory();
+            chart.Points = app.Engine.CopyHistory(chart.WindowSeconds);
             bool sameLabels = !force && chart.Labels.Length == s.Targets.Length && chart.Colors.Length == s.Targets.Length;
             for (int i = 0; sameLabels && i < s.Targets.Length; i++)
                 sameLabels = chart.Labels[i] == s.Targets[i].Label;
@@ -182,7 +196,7 @@ namespace PingWatch
                 chart.Labels = s.Targets.Select(t => t.Label).ToArray();
                 chart.Colors = s.Targets.Select((t, i) => Theme.Series[i % Theme.Series.Length]).ToArray();
             }
-            chart.IntervalSeconds = app.Cfg.IntervalMs / 1000.0;
+            chart.IntervalSeconds = Math.Max(1, app.Cfg.IntervalMs / 1000.0);   // 1초보다 촘촘한 측정은 1초에 한 점으로 합쳐져 있다
             chart.Invalidate();
 
             string upRate = Fmt.Rate(s.UpKBs), downRate = Fmt.Rate(s.DownKBs), cpu = s.Cpu.ToString("0") + "%";
@@ -218,7 +232,7 @@ namespace PingWatch
             for (int i = 0; i < a.Length; i++)
             {
                 TileData p = a[i], q = b[i];
-                if (p.Label != q.Label || p.Address != q.Address || p.Value != q.Value || p.Unit != q.Unit || p.Sub != q.Sub ||
+                if (p.Label != q.Label || p.Address != q.Address || p.Value != q.Value || p.Unit != q.Unit || p.Side != q.Side || p.Sub != q.Sub ||
                     p.Badge != q.Badge || p.Dot != q.Dot || p.ValueColor != q.ValueColor || p.Alert != q.Alert) return false;
             }
             return true;
@@ -353,24 +367,33 @@ namespace PingWatch
 
     sealed class SettingsPage : Page
     {
-        static readonly string[,] Rows =
+        // 이름, 설명. 첫 칸은 한 줄을 다 쓰고 나머지 셋은 그 아래에 나란히 놓인다.
+        static readonly string[,] Fields =
         {
-            { "외부 기준 서버", "쉼표로 여러 개. 전부 동시에 튈 때만 '튐'으로 봐요. 게임 서버는 핑을 막아 둔 경우가 많아서, 넣어도 응답이 없으면 자동으로 빠져요." },
-            { "튐 기준 (ms)", "외부 핑이 평소보다 이만큼 늘면 '튐'으로 기록해요. 5~1000" },
-            { "측정 간격 (ms)", "핑을 보내는 간격이에요. 짧을수록 촘촘하지만 기록이 많아져요. 200~10000" },
+            { "외부 기준 서버", "쉼표로 여러 개. 전부 동시에 튈 때만 튐이에요. 핑을 막아 둔 서버(게임 서버 대부분)는 알아서 빠져요" },
+            { "튐 기준 (ms)", "평소보다 이만큼 늘면 튐 · 5~1000" },
+            { "측정 간격 (ms)", "짧을수록 촘촘해요 · 200~10000" },
+            { "기록 보존 (일)", "지난 로그 폴더 · 0이면 안 지움" },
         };
 
         readonly TrayApp app;
         readonly InputBox targets = new InputBox();
         readonly InputBox spike = new InputBox();
         readonly InputBox interval = new InputBox();
+        readonly InputBox keep = new InputBox();
+        readonly InputBox[] boxes;
+        readonly Toggle autoStart = new Toggle("");   // 글은 지금 등록된 방식에 맞춰 Load가 정한다
         readonly Toggle tray = new Toggle("실행할 때 창 없이 트레이 아이콘으로만 시작");
         readonly Toggle autoSetup = new Toggle("관리자로 실행하면 최적화 설정을 자동으로 (게임 전 점검 고치기 · 게임 등록)");
-        readonly FlatButton save = new FlatButton("저장하고 감시 다시 시작", true);
+        readonly Toggle gameReport = new Toggle("게임이 끝나면 그동안의 튐과 버벅임을 알림으로 정리");
+        readonly Toggle updateCheck = new Toggle("하루에 한 번 새 버전 확인 (설치는 직접 누를 때만)");
+        readonly Toggle[] toggles;
+        readonly FlatButton save = new FlatButton("저장", true);
         readonly FlatButton logs = new FlatButton("로그 폴더 열기", false);
         readonly FlatButton update = new FlatButton("업데이트 확인", false);
         Rectangle card;
-        readonly int[] rowY = new int[3];
+        readonly Rectangle[] fieldAt = new Rectangle[4];
+        AutoStart.Mode startMode = AutoStart.Mode.Off;   // 화면에 들어왔을 때 윈도우에 등록돼 있던 방식
         int statusY;
         string status = "";
         Color statusColor = Theme.Sub;
@@ -380,13 +403,14 @@ namespace PingWatch
         {
             this.app = app;
             Title = "설정";
-            tray.BackColor = Theme.Card;
-            autoSetup.BackColor = Theme.Card;
-            Controls.Add(targets);
-            Controls.Add(spike);
-            Controls.Add(interval);
-            Controls.Add(tray);
-            Controls.Add(autoSetup);
+            boxes = new[] { targets, spike, interval, keep };
+            toggles = new[] { autoStart, tray, gameReport, updateCheck, autoSetup };
+            foreach (InputBox box in boxes) Controls.Add(box);
+            foreach (Toggle t in toggles)
+            {
+                t.BackColor = Theme.Card;
+                Controls.Add(t);
+            }
             Controls.Add(save);
             Controls.Add(logs);
             Controls.Add(update);
@@ -398,15 +422,13 @@ namespace PingWatch
         protected override void LayoutBody(Rectangle b)
         {
             int w = Math.Min(b.Width, S(760));
-            int rowH = S(104);
-            card = new Rectangle(b.X, b.Y, w, S(20) + rowH * 3 + S(52) + S(34));
-            int x = card.X + S(24), iw = card.Width - S(48);
-            for (int i = 0; i < 3; i++) rowY[i] = card.Y + S(20) + i * rowH;
-            targets.SetBounds(x, rowY[0] + S(54), iw, S(40));
-            spike.SetBounds(x, rowY[1] + S(54), S(180), S(40));
-            interval.SetBounds(x, rowY[2] + S(54), S(180), S(40));
-            tray.SetBounds(x, card.Y + S(20) + rowH * 3, iw, S(32));
-            autoSetup.SetBounds(x, card.Y + S(20) + rowH * 3 + S(34), iw, S(32));
+            int rowH = S(104), togglesY = b.Y + S(20) + rowH * 2 + S(6);
+            card = new Rectangle(b.X, b.Y, w, togglesY - b.Y + S(34) * toggles.Length + S(14));
+            int x = card.X + S(24), iw = card.Width - S(48), gap = S(16), cw = (iw - gap * 2) / 3;
+            fieldAt[0] = new Rectangle(x, card.Y + S(20), iw, rowH);
+            for (int i = 1; i < 4; i++) fieldAt[i] = new Rectangle(x + (i - 1) * (cw + gap), card.Y + S(20) + rowH, cw, rowH);
+            for (int i = 0; i < 4; i++) boxes[i].SetBounds(fieldAt[i].X, fieldAt[i].Y + S(50), fieldAt[i].Width, S(38));
+            for (int i = 0; i < toggles.Length; i++) toggles[i].SetBounds(x, togglesY + i * S(34), iw, S(32));
             int by = card.Bottom + S(18);
             save.SetBounds(card.X, by, save.PreferredWidth, S(40));
             logs.SetBounds(save.Right + S(10), by, logs.PreferredWidth, S(40));
@@ -418,10 +440,11 @@ namespace PingWatch
         {
             if (card.Width <= 0) return;
             Theme.Box(g, card, Theme.Card, Theme.Border, S(16));
-            for (int i = 0; i < 3; i++)
+            for (int i = 0; i < 4; i++)
             {
-                Theme.Draw(g, Rows[i, 0], Theme.Bold(10f), Theme.Text, new Rectangle(card.X + S(24), rowY[i], card.Width - S(48), S(22)), Theme.L);
-                Theme.Draw(g, Rows[i, 1], Theme.Ui(8.5f), Theme.Sub, new Rectangle(card.X + S(24), rowY[i] + S(24), card.Width - S(48), S(24)), Theme.L);
+                Rectangle f = fieldAt[i];
+                Theme.Draw(g, Fields[i, 0], Theme.Bold(10f), Theme.Text, new Rectangle(f.X, f.Y, f.Width, S(22)), Theme.L);
+                Theme.Draw(g, Fields[i, 1], Theme.Ui(8.5f), Theme.Sub, new Rectangle(f.X, f.Y + S(22), f.Width, S(24)), Theme.L);
             }
             int w = Width - card.X - S(28);
             Theme.Draw(g, status, Theme.Ui(9f), statusColor, new Rectangle(card.X, statusY, w, S(22)), Theme.L);
@@ -458,8 +481,16 @@ namespace PingWatch
             targets.Value = string.Join(", ", c.Targets);
             spike.Value = c.SpikeMs.ToString();
             interval.Value = c.IntervalMs.ToString();
+            keep.Value = c.LogKeepDays.ToString();
             tray.Checked = c.StartInTray;
             autoSetup.Checked = c.AutoSetup;
+            gameReport.Checked = c.GameReport;
+            updateCheck.Checked = c.UpdateCheck;
+            startMode = AutoStart.Current();
+            autoStart.Checked = startMode != AutoStart.Mode.Off;
+            autoStart.Text = app.IsAdmin
+                ? startMode == AutoStart.Mode.User ? "윈도우를 켜면 자동 시작 (지금은 일반 권한 · 저장하면 관리자 권한으로)" : "윈도우를 켜면 관리자 권한으로 자동 시작 (권한 확인 창 없이)"
+                : startMode == AutoStart.Mode.Admin ? "윈도우를 켜면 관리자 권한으로 자동 시작 (끄려면 관리자로 켜세요)" : "윈도우를 켜면 자동 시작 (관리자로 켠 채 저장하면 관리자 권한으로)";
         }
 
         void Save()
@@ -471,7 +502,7 @@ namespace PingWatch
                 return;
             }
             string[] t = Settings.ParseTargets(targets.Value);
-            int sp, iv;
+            int sp, iv, days;
             if (t.Length == 0)
             {
                 ShowStatus("외부 기준 서버를 하나 이상 넣어 주세요", Theme.Bad);
@@ -487,23 +518,52 @@ namespace PingWatch
                 ShowStatus("측정 간격은 200~10000 사이 숫자로 넣어 주세요", Theme.Bad);
                 return;
             }
+            if (!int.TryParse(keep.Value.Trim(), out days) || days < 0 || days > 3650)
+            {
+                ShowStatus("기록 보존은 0~3650 사이 숫자로 넣어 주세요 (0이면 지우지 않아요)", Theme.Bad);
+                return;
+            }
             Settings c = app.Cfg.Clone();   // 게임 모드 설정은 최적화 화면 몫이라 그대로 둔다
             c.Targets = t;
             c.SpikeMs = sp;
             c.IntervalMs = iv;
+            c.LogKeepDays = days;
             c.StartInTray = tray.Checked;
             c.AutoSetup = autoSetup.Checked;
+            c.GameReport = gameReport.Checked;
+            c.UpdateCheck = updateCheck.Checked;
+            // 측정에 쓰는 값이 그대로면 감시를 끊지 않는다 (이번 감시의 목록과 평소값이 이어진다).
+            bool restart = !t.SequenceEqual(app.Cfg.Targets, StringComparer.OrdinalIgnoreCase) || sp != app.Cfg.SpikeMs || iv != app.Cfg.IntervalMs;
             try
             {
-                app.ApplySettings(c);
+                if (restart) app.ApplySettings(c);
+                else app.SaveSettingsOnly(c);
             }
             catch (Exception ex)
             {
                 ShowStatus("저장하지 못했어요: " + ex.Message, Theme.Bad);
                 return;
             }
+            AutoStart.Mode before = startMode;
+            string startError = SaveAutoStart();
             Load(c);
-            ShowStatus("저장했어요. 감시를 새로 시작했어요 (" + DateTime.Now.ToString("HH:mm:ss") + ")", Theme.Ok);
+            if (startError != null) ShowStatus("설정은 저장했지만 자동 시작은 바꾸지 못했어요: " + startError, Theme.Bad);
+            else if (startMode == AutoStart.Mode.Admin && before != startMode && !Settings.ExeProtected)
+                ShowStatus("저장했어요. 다만 이 폴더의 exe는 다른 프로그램이 바꿀 수 있어요. Program Files로 옮겨 쓰는 편이 안전해요", Theme.Warn);
+            else ShowStatus((restart ? "저장했어요. 감시를 새로 시작했어요 (" : "저장했어요 (") + DateTime.Now.ToString("HH:mm:ss") + ")", Theme.Ok);
+        }
+
+        // 바뀐 것이 있을 때만 윈도우에 다시 등록한다. 관리자로 켜져 있으면 일반 권한 자동 시작을 관리자 권한으로 올린다. 실패하면 이유.
+        string SaveAutoStart()
+        {
+            bool on = autoStart.Checked, was = startMode != AutoStart.Mode.Off;
+            if (on == was && !(on && app.IsAdmin && startMode == AutoStart.Mode.User)) return null;
+            try
+            {
+                AutoStart.Set(on, app.IsAdmin);
+                return null;
+            }
+            catch (Exception ex) { return ex.Message; }
         }
 
         void ShowStatus(string text, Color c)

@@ -47,6 +47,8 @@ namespace PingWatch
         public int LogKeepDays = 30;
         // 하루에 한 번 GitHub에서 새 버전을 확인한다 (설치는 사용자가 누를 때만).
         public bool UpdateCheck = true;
+        // 등록한 게임이 끝나면 그동안의 튐과 버벅임을 풍선으로 한 번 정리해 준다. 아무 일도 없었으면 알리지 않는다.
+        public bool GameReport = true;
         // 설정 파일이 있는데 읽지 못했다. 이때의 값은 기본값이 섞여 있어서 앱이 알아서 저장하면 안 된다 (파일에는 남기지 않는다).
         public bool LoadFailed;
 
@@ -106,6 +108,7 @@ namespace PingWatch
                         if (File.Exists(exeState) && !File.Exists(state)) File.Copy(exeState, state, false);
                     }
                     catch { }
+                    CopyRecords(AppDir, dir);
                     try { File.Copy(exeIni, Path.Combine(dir, IniName), false); }
                     catch { }
                 }
@@ -122,6 +125,34 @@ namespace PingWatch
             try { File.Delete(probe); }
             catch { }
             return AppDir;
+        }
+
+        // 폴더째 Program Files로 옮긴 경우: 지난 기록과 거기서 배운 평소값도 이어 쓰게 함께 가져온다.
+        static void CopyRecords(string from, string to)
+        {
+            try
+            {
+                string history = Path.Combine(from, "history.csv"), copy = Path.Combine(to, "history.csv");
+                if (File.Exists(history) && !File.Exists(copy)) File.Copy(history, copy, false);
+            }
+            catch { }
+            try
+            {
+                string logs = Path.Combine(from, "logs");
+                if (!Directory.Exists(logs)) return;
+                foreach (string dir in Directory.GetDirectories(logs))
+                {
+                    string target = Path.Combine(to, "logs", Path.GetFileName(dir));
+                    Directory.CreateDirectory(target);
+                    foreach (string file in Directory.GetFiles(dir))
+                    {
+                        string copy = Path.Combine(target, Path.GetFileName(file));
+                        try { if (!File.Exists(copy)) File.Copy(file, copy, false); }
+                        catch { }   // 하나를 못 옮겨도 나머지는 계속
+                    }
+                }
+            }
+            catch { }
         }
 
         // 세션에 로그온한 계정의 Local AppData. 프로세스 계정과 같거나 알아내지 못하면 프로세스 계정의 폴더.
@@ -154,6 +185,9 @@ namespace PingWatch
             catch { }
             return own;
         }
+
+        // 실행 파일이 관리자만 고칠 수 있는 폴더에 있는가.
+        public static bool ExeProtected { get { return IsProtectedDir(AppDir); } }
 
         // 관리자만 쓸 수 있는 시스템 폴더 아래인가. 32비트로 돌면 ProgramFiles가 x86 쪽을 가리키므로 ProgramW6432도 본다.
         static bool IsProtectedDir(string dir)
@@ -304,6 +338,9 @@ namespace PingWatch
                         case "updatecheck":
                             s.UpdateCheck = IsOn(val);
                             break;
+                        case "gamereport":
+                            s.GameReport = IsOn(val);
+                            break;
                     }
                 }
             }
@@ -351,6 +388,8 @@ namespace PingWatch
             sb.AppendLine("LogKeepDays=" + LogKeepDays);
             sb.AppendLine("# 1이면 하루에 한 번 GitHub에서 새 버전을 확인 (설치는 직접 누를 때만)");
             sb.AppendLine("UpdateCheck=" + (UpdateCheck ? "1" : "0"));
+            sb.AppendLine("# 1이면 등록한 게임이 끝났을 때 그동안의 튐과 버벅임을 알림으로 정리 (게임 중에는 알리지 않음)");
+            sb.AppendLine("GameReport=" + (GameReport ? "1" : "0"));
             // 원본에 바로 쓰면 먼저 비워지므로, 도중에 실패하면 빈 파일이 남는다. 임시 파일에 다 쓴 뒤 바꿔치기한다.
             string tmp = FilePath + ".tmp";
             try { File.WriteAllText(tmp, sb.ToString(), new UTF8Encoding(true)); }
